@@ -54,6 +54,31 @@
     return Math.max(min, Math.min(max, value));
   }
 
+  const Collision2D = Object.freeze({
+    pointInCircle(x, y, circle) {
+      const dx = x - circle.x;
+      const dy = y - circle.y;
+      return dx * dx + dy * dy <= circle.radius * circle.radius;
+    },
+    pointInRect(x, y, rect) {
+      return x >= rect.x && x <= rect.x + rect.width && y >= rect.y && y <= rect.y + rect.height;
+    },
+    circlesOverlap(a, b) {
+      const dx = a.x - b.x;
+      const dy = a.y - b.y;
+      const radius = a.radius + b.radius;
+      return dx * dx + dy * dy < radius * radius;
+    },
+    externalGearContact(a, b, tolerance) {
+      return Math.abs(Math.hypot(a.x - b.x, a.y - b.y) - a.radius - b.radius) <= tolerance;
+    },
+    internalGearContact(ring, gear, tolerance) {
+      return Math.abs(
+        Math.hypot(ring.x - gear.x, ring.y - gear.y) - (ring.radius - gear.radius)
+      ) <= tolerance;
+    },
+  });
+
   /**
    * Deterministic integer hash in [0, 1) for static stone and brick variation.
    */
@@ -1797,11 +1822,19 @@
       this.selectedIndex = -1;
       this.hoverIndex = -1;
       this.isPointerInside = false;
+      this.collidingIndices = new Set();
+      this.collisionPair = null;
+      this.collisionAttemptPair = null;
+      this.collisionTime = 0;
     }
 
     reset() {
       this.selectedIndex = -1;
       this.hoverIndex = -1;
+      this.collisionPair = null;
+      this.collisionAttemptPair = null;
+      this.collisionTime = 0;
+      this.collidingIndices.clear();
       this.objects.forEach((object) => {
         object.activated = false;
         object.highlight = 0;
@@ -1837,9 +1870,34 @@
           highlight: existing ? existing.highlight : 0,
         };
       });
+      this.updateCollisions();
+    }
+
+    updateCollisions() {
+      this.collidingIndices.clear();
+      this.collisionPair = null;
+      const collisionRadius = (object) => object.size * 0.58;
+      for (let first = 0; first < this.objects.length; first += 1) {
+        const a = this.objects[first];
+        for (let second = first + 1; second < this.objects.length; second += 1) {
+          const b = this.objects[second];
+          if (
+            Collision2D.circlesOverlap(
+              { x: a.x, y: a.y, radius: collisionRadius(a) },
+              { x: b.x, y: b.y, radius: collisionRadius(b) }
+            )
+          ) {
+            this.collidingIndices.add(first);
+            this.collidingIndices.add(second);
+            this.collisionPair = [first, second];
+            this.collisionTime = 0.7;
+          }
+        }
+      }
     }
 
     update(deltaSeconds) {
+      this.collisionTime = Math.max(0, this.collisionTime - deltaSeconds);
       for (let i = 0; i < this.objects.length; i += 1) {
         const object = this.objects[i];
         const target =
@@ -1854,22 +1912,33 @@
     hitTest(x, y) {
       this.isPointerInside = true;
 
+      let hitIndex = -1;
       for (let i = this.objects.length - 1; i >= 0; i -= 1) {
         const object = this.objects[i];
-        const radius = object.size * 0.72;
-        if (
-          x >= object.x - radius &&
-          x <= object.x + radius &&
-          y >= object.y - radius &&
-          y <= object.y + radius
-        ) {
-          this.hoverIndex = i;
-          return i;
+        if (Collision2D.pointInCircle(x, y, {
+          x: object.x,
+          y: object.y,
+          radius: object.size * 0.58,
+        })) {
+          if (hitIndex >= 0) {
+            this.collisionAttemptPair = [hitIndex, i];
+            this.collisionTime = 0.7;
+            this.hoverIndex = -1;
+            return -1;
+          }
+          hitIndex = i;
         }
       }
 
-      this.hoverIndex = -1;
-      return -1;
+      if (hitIndex >= 0 && this.collidingIndices.has(hitIndex)) {
+        this.collisionAttemptPair = this.collisionPair || [hitIndex];
+        this.collisionTime = 0.7;
+        this.hoverIndex = -1;
+        return -1;
+      }
+
+      this.hoverIndex = hitIndex;
+      return hitIndex;
     }
 
     select(index) {
@@ -1882,6 +1951,11 @@
 
     activateSelected() {
       if (this.selectedIndex < 0) {
+        return false;
+      }
+      if (this.collidingIndices.has(this.selectedIndex)) {
+        this.collisionTime = 0.7;
+        this.collisionAttemptPair = this.collisionPair || [this.selectedIndex];
         return false;
       }
       const object = this.objects[this.selectedIndex];
@@ -1915,6 +1989,11 @@
         const pulse = 1 + Math.sin(time * 3.2 + i * 1.7) * 0.025;
         const radius = object.size * 0.5 * pulse;
         const highlight = object.highlight;
+        const collisionFlash =
+          this.collisionTime > 0 &&
+          this.collisionAttemptPair &&
+          this.collisionAttemptPair.indexOf(i) >= 0;
+        const colliding = this.collidingIndices.has(i) || collisionFlash;
 
         ctx.save();
         ctx.translate(object.x, object.y);
@@ -1925,8 +2004,9 @@
         ctx.ellipse(5, object.size * 0.48, radius * 0.9, radius * 0.22, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.strokeStyle =
-          selected || hovered
+        ctx.strokeStyle = colliding
+          ? `rgba(255, 91, 52, ${0.72 + Math.sin(time * 16) * 0.18})`
+          : selected || hovered
             ? `rgba(255, 150, 54, ${0.72 + highlight * 0.28})`
             : 'rgba(223, 139, 83, 0.42)';
         ctx.lineWidth = selected ? 3 : hovered ? 2 : 1.5;
@@ -2016,6 +2096,7 @@
       this.targetRotation = 0;
       this.isHovered = false;
       this.isSelected = false;
+      this.invalidTime = 0;
       this.drag = null;
     }
 
@@ -2033,6 +2114,7 @@
       this.rotation = 0;
       this.targetRotation = 0;
       this.isSelected = false;
+      this.invalidTime = 0;
       this.drag = null;
     }
 
@@ -2078,14 +2160,24 @@
       return true;
     }
 
-    endPointer(pointerId) {
+    rejectInteraction() {
+      this.invalidTime = 0.65;
+    }
+
+    endPointer(pointerId, allowClick = true) {
       if (!this.drag || this.drag.pointerId !== pointerId) {
         return false;
       }
       const wasClick = !this.drag.moved;
       this.drag = null;
       if (wasClick) {
-        this.toggle();
+        if (allowClick) {
+          this.toggle();
+        } else {
+          this.rejectInteraction();
+        }
+      } else if (!allowClick) {
+        this.rejectInteraction();
       }
       return true;
     }
@@ -2122,6 +2214,7 @@
       this.opening += (this.targetOpening - this.opening) * easing;
       this.shapeDepth += (this.targetShapeDepth - this.shapeDepth) * easing;
       this.rotation += this.shortestAngleDelta(this.targetRotation - this.rotation) * easing;
+      this.invalidTime = Math.max(0, this.invalidTime - deltaSeconds);
     }
 
     getApertureRadius() {
@@ -2155,9 +2248,11 @@
       ctx.arc(cx, cy, radius, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = this.isHovered || this.isSelected || this.drag
-        ? 'rgba(255, 150, 54, 0.95)'
-        : 'rgba(223, 139, 83, 0.78)';
+      ctx.strokeStyle = this.invalidTime > 0
+        ? '#ff7950'
+        : this.isHovered || this.isSelected || this.drag
+          ? 'rgba(255, 150, 54, 0.95)'
+          : 'rgba(223, 139, 83, 0.78)';
       ctx.lineWidth = this.isSelected || this.drag
         ? Math.max(3, radius * 0.06)
         : Math.max(2, radius * 0.045);
@@ -2337,12 +2432,14 @@
         { radiusRatio: 0.075, toothCount: 6, rotation: 0 },
       ];
       this.rimToothCount = 72;
+      this.contactStates = [];
     }
 
     reset() {
       this.wheels.forEach((wheel) => {
         wheel.rotation = 0;
       });
+      this.contactStates = [];
     }
 
     update(shutter) {
@@ -2383,6 +2480,33 @@
         });
         pitchDistance += wheelRadius;
       }
+
+      const contactTolerance = Math.max(1, radius * 0.02);
+      const contacts = [
+        {
+          valid: Collision2D.externalGearContact(
+            { x: centerX, y: centerY, radius: rimPitchRadius },
+            centers[0],
+            contactTolerance
+          ),
+          x: centerX + directionX * rimPitchRadius,
+          y: centerY + directionY * rimPitchRadius,
+        },
+      ];
+      for (let index = 1; index < centers.length; index += 1) {
+        const previous = centers[index - 1];
+        const current = centers[index];
+        const contactX =
+          (previous.x + directionX * previous.radius + current.x - directionX * current.radius) * 0.5;
+        const contactY =
+          (previous.y + directionY * previous.radius + current.y - directionY * current.radius) * 0.5;
+        contacts.push({
+          valid: Collision2D.externalGearContact(previous, current, contactTolerance),
+          x: contactX,
+          y: contactY,
+        });
+      }
+      this.contactStates = contacts.map((contact) => contact.valid);
 
       ctx.save();
       ctx.translate(centerX, centerY);
@@ -2462,6 +2586,17 @@
         drawRivet(ctx, 0, 0, Math.max(1.5, wheelRadius * 0.16), PALETTE.copperBright);
         ctx.restore();
       }
+
+      for (const contact of contacts) {
+        ctx.save();
+        ctx.fillStyle = contact.valid ? PALETTE.cinderCore : '#ff7950';
+        ctx.shadowColor = ctx.fillStyle;
+        ctx.shadowBlur = contact.valid ? radius * 0.035 : radius * 0.06;
+        ctx.beginPath();
+        ctx.arc(contact.x, contact.y, Math.max(1.5, radius * 0.018), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
     }
   }
 
@@ -2481,6 +2616,10 @@
       this.targetDriverRotation = 0;
       this.selectedIndex = -1;
       this.drag = null;
+      this.contactStates = [];
+      this.invalidIndex = -1;
+      this.invalidTime = 0;
+      this.successTime = 0;
     }
 
     reset() {
@@ -2488,6 +2627,10 @@
       this.targetDriverRotation = 0;
       this.selectedIndex = -1;
       this.drag = null;
+      this.contactStates = [];
+      this.invalidIndex = -1;
+      this.invalidTime = 0;
+      this.successTime = 0;
       this.syncRingRotations();
     }
 
@@ -2506,6 +2649,8 @@
       this.driverRotation +=
         this.shortestAngleDelta(this.targetDriverRotation - this.driverRotation) * easing;
       this.syncRingRotations();
+      this.invalidTime = Math.max(0, this.invalidTime - deltaSeconds);
+      this.successTime = Math.max(0, this.successTime - deltaSeconds);
     }
 
     hitTest(x, y, shutter) {
@@ -2534,6 +2679,7 @@
       this.drag = {
         pointerId,
         ringIndex,
+        ringRadius: shutter.radius * this.rings[ringIndex].radiusRatio,
         lastPointerAngle: Math.atan2(y - shutter.centerY, x - shutter.centerX),
         startDriverRotation: this.targetDriverRotation,
         totalPointerDelta: 0,
@@ -2553,6 +2699,12 @@
       const pointerAngle = Math.atan2(y - shutter.centerY, x - shutter.centerX);
       const pointerDelta = this.shortestAngleDelta(pointerAngle - this.drag.lastPointerAngle);
       this.drag.lastPointerAngle = pointerAngle;
+      const pointerRadius = Math.hypot(x - shutter.centerX, y - shutter.centerY);
+      if (Math.abs(pointerRadius - this.drag.ringRadius) > shutter.radius * 0.075) {
+        this.drag.invalid = true;
+        this.markInvalid(this.drag.ringIndex);
+        return true;
+      }
       this.drag.totalPointerDelta += pointerDelta;
       if (Math.abs(this.drag.totalPointerDelta) > 0.02) {
         this.drag.moved = true;
@@ -2562,6 +2714,18 @@
         this.targetDriverRotation += pointerDelta / ring.ratio;
       }
       return true;
+    }
+
+    markInvalid(ringIndex) {
+      this.invalidIndex = ringIndex;
+      this.invalidTime = 0.65;
+    }
+
+    rejectMove() {
+      if (this.drag) {
+        this.drag.invalid = true;
+        this.markInvalid(this.drag.ringIndex);
+      }
     }
 
     stepSelected(direction) {
@@ -2574,13 +2738,19 @@
       return true;
     }
 
-    endPointer(pointerId) {
+    endPointer(pointerId, allowStep = true) {
       if (!this.drag || this.drag.pointerId !== pointerId) {
         return false;
       }
-      if (!this.drag.moved) {
+      if (!allowStep || this.drag.invalid) {
+        this.targetDriverRotation = this.drag.startDriverRotation;
+        this.markInvalid(this.drag.ringIndex);
+      } else if (!this.drag.moved) {
         this.targetDriverRotation = this.drag.startDriverRotation;
         this.stepSelected(1);
+        this.successTime = 0.45;
+      } else {
+        this.successTime = 0.45;
       }
       this.drag = null;
       return true;
@@ -2643,6 +2813,17 @@
       ctx.restore();
     }
 
+    drawContactIndicator(ctx, x, y, radius, valid) {
+      ctx.save();
+      ctx.fillStyle = valid ? PALETTE.cinderCore : '#ff7950';
+      ctx.shadowColor = ctx.fillStyle;
+      ctx.shadowBlur = valid ? radius * 0.6 : radius;
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(1.2, radius * 0.3), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
     render(ctx, shutter, targetDriverRotation) {
       if (shutter.radius <= 0) {
         return;
@@ -2667,30 +2848,71 @@
         const innerRadius = radius * inner.radiusRatio;
         const outerRadius = radius * outer.radiusRatio;
         const midpoint = (innerRadius + outerRadius) * 0.5;
-        linkPositions.push({
+        const linkRadius = (outerRadius - innerRadius) * 0.43;
+        const gear = {
           x: centerX + Math.cos(linkAngle) * midpoint,
           y: centerY + Math.sin(linkAngle) * midpoint,
-          radius: (outerRadius - innerRadius) * 0.43,
+          radius: linkRadius,
+        };
+        const contactTolerance = Math.max(1, radius * 0.02);
+        linkPositions.push({
+          ...gear,
           rotation: -inner.rotation * (inner.toothCount / 8),
+          contacts: [
+            {
+              valid: Collision2D.externalGearContact(
+                { x: centerX, y: centerY, radius: innerRadius },
+                gear,
+                contactTolerance
+              ),
+              x: centerX + innerRadius,
+              y: centerY,
+            },
+            {
+              valid: Collision2D.internalGearContact(
+                { x: centerX, y: centerY, radius: outerRadius },
+                gear,
+                contactTolerance
+              ),
+              x: centerX + outerRadius,
+              y: centerY,
+            },
+          ],
         });
+      }
+      this.contactStates = [];
+      for (const link of linkPositions) {
+        for (const contact of link.contacts) {
+          this.contactStates.push(contact.valid);
+        }
       }
 
       for (let index = 0; index < this.rings.length; index += 1) {
         const ring = this.rings[index];
         const ringRadius = radius * ring.radiusRatio;
         const selected = index === this.selectedIndex;
+        const invalid = index === this.invalidIndex && this.invalidTime > 0;
+        const active = selected || this.successTime > 0;
         const trackWidth = Math.max(1.4, radius * (selected ? 0.025 : 0.018));
         const targetAngle = targetAngles[index] - Math.PI * 0.5;
         const positionAngle = ring.rotation - Math.PI * 0.5;
 
         ctx.save();
-        ctx.strokeStyle = selected ? 'rgba(255, 194, 102, 0.95)' : 'rgba(223, 139, 83, 0.72)';
+        ctx.strokeStyle = invalid
+          ? '#ff7950'
+          : active
+            ? 'rgba(255, 194, 102, 0.95)'
+            : 'rgba(223, 139, 83, 0.72)';
         ctx.lineWidth = trackWidth;
         ctx.beginPath();
         ctx.arc(centerX, centerY, ringRadius, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.strokeStyle = selected ? PALETTE.copperBright : 'rgba(191, 104, 54, 0.76)';
+        ctx.strokeStyle = invalid
+          ? '#ff7950'
+          : active
+            ? PALETTE.copperBright
+            : 'rgba(191, 104, 54, 0.76)';
         ctx.lineWidth = Math.max(1, radius * 0.009);
         for (let tooth = 0; tooth < ring.toothCount; tooth += 1) {
           const angle = ring.rotation + (tooth / ring.toothCount) * Math.PI * 2;
@@ -2736,8 +2958,11 @@
           link.y,
           link.radius,
           link.rotation,
-          this.selectedIndex >= 0
+          this.selectedIndex >= 0 || this.successTime > 0
         );
+        link.contacts.forEach((contact) => {
+          this.drawContactIndicator(ctx, contact.x, contact.y, link.radius, contact.valid);
+        });
       });
     }
   }
@@ -3300,6 +3525,13 @@
           return;
         }
         const point = this.canvasPoint(event);
+        if (!this.isCanvasPoint(point)) {
+          this.puzzleRings.rejectMove();
+          if (this.irisShutter.drag) {
+            this.irisShutter.rejectInteraction();
+          }
+          return;
+        }
         if (this.puzzleRings.movePointer(point.x, point.y, event.pointerId, this.irisShutter)) {
           this.canvas.style.cursor = 'grabbing';
           return;
@@ -3343,6 +3575,9 @@
           return;
         }
         const point = this.canvasPoint(event);
+        if (!this.isCanvasPoint(point)) {
+          return;
+        }
         if (this.shadowPuzzle.status === 'success') {
           return;
         }
@@ -3396,18 +3631,19 @@
       );
 
       this.canvas.addEventListener('pointerup', (event) => {
-        if (this.puzzleRings.endPointer(event.pointerId)) {
+        const point = this.canvasPoint(event);
+        const pointInside = this.isCanvasPoint(point);
+        if (this.puzzleRings.endPointer(event.pointerId, pointInside)) {
           if (this.canvas.hasPointerCapture(event.pointerId)) {
             this.canvas.releasePointerCapture(event.pointerId);
           }
-          this.canvas.style.cursor = 'grab';
+          this.canvas.style.cursor = pointInside ? 'grab' : 'default';
           return;
         }
-        if (this.irisShutter.endPointer(event.pointerId)) {
+        if (this.irisShutter.endPointer(event.pointerId, pointInside)) {
           if (this.canvas.hasPointerCapture(event.pointerId)) {
             this.canvas.releasePointerCapture(event.pointerId);
           }
-          const point = this.canvasPoint(event);
           this.irisShutter.isHovered = this.irisShutter.contains(point.x, point.y);
           this.canvas.style.cursor = this.irisShutter.isHovered ? 'grab' : 'default';
         }
@@ -3431,6 +3667,15 @@
         x: ((event.clientX - rect.left) / Math.max(1, rect.width)) * this.viewport.width,
         y: ((event.clientY - rect.top) / Math.max(1, rect.height)) * this.viewport.height,
       };
+    }
+
+    isCanvasPoint(point) {
+      return Collision2D.pointInRect(point.x, point.y, {
+        x: 0,
+        y: 0,
+        width: this.viewport.width,
+        height: this.viewport.height,
+      });
     }
 
     /**
