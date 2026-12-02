@@ -1833,17 +1833,8 @@
       }
     }
 
-    hitTest(clientX, clientY, canvas) {
-      const rect = canvas.getBoundingClientRect();
-      const x = (clientX - rect.left) * (canvas.width / rect.width) / (window.devicePixelRatio || 1);
-      const y = (clientY - rect.top) * (canvas.height / rect.height) / (window.devicePixelRatio || 1);
-
-      this.isPointerInside =
-        x >= 0 && y >= 0 && x <= rect.width && y <= rect.height;
-      if (!this.isPointerInside) {
-        this.hoverIndex = -1;
-        return -1;
-      }
+    hitTest(x, y) {
+      this.isPointerInside = true;
 
       for (let i = this.objects.length - 1; i >= 0; i -= 1) {
         const object = this.objects[i];
@@ -1990,6 +1981,297 @@
   }
 
   /**
+   * Animated multi-blade iris. Click/tap toggles the aperture, dragging turns
+   * the blade assembly, and keyboard controls can adjust it without a pointer.
+   */
+  class IrisShutter {
+    constructor(bladeCount = 8) {
+      this.bladeCount = bladeCount;
+      this.centerX = 0;
+      this.centerY = 0;
+      this.radius = 0;
+      this.opening = 0.72;
+      this.targetOpening = 0.72;
+      this.rotation = 0;
+      this.targetRotation = 0;
+      this.isHovered = false;
+      this.isSelected = false;
+      this.drag = null;
+    }
+
+    syncLayout(layout) {
+      this.centerX = layout.puzzle.centerX;
+      this.centerY = layout.puzzle.centerY;
+      this.radius = Math.min(layout.puzzle.width, layout.puzzle.height) * 0.235;
+    }
+
+    reset() {
+      this.opening = 0.72;
+      this.targetOpening = 0.72;
+      this.rotation = 0;
+      this.targetRotation = 0;
+      this.isSelected = false;
+      this.drag = null;
+    }
+
+    contains(x, y) {
+      const dx = x - this.centerX;
+      const dy = y - this.centerY;
+      return this.radius > 0 && dx * dx + dy * dy <= this.radius * this.radius * 1.08;
+    }
+
+    beginPointer(x, y, pointerId) {
+      if (this.drag || !this.contains(x, y)) {
+        return false;
+      }
+      this.drag = {
+        pointerId,
+        startX: x,
+        startY: y,
+        startPointerAngle: Math.atan2(y - this.centerY, x - this.centerX),
+        startRotation: this.targetRotation,
+        moved: false,
+      };
+      this.isSelected = true;
+      return true;
+    }
+
+    movePointer(x, y, pointerId) {
+      if (!this.drag) {
+        this.isHovered = this.contains(x, y);
+        return false;
+      }
+      if (this.drag.pointerId !== pointerId) {
+        return true;
+      }
+
+      const dx = x - this.drag.startX;
+      const dy = y - this.drag.startY;
+      if (Math.hypot(dx, dy) > 4) {
+        this.drag.moved = true;
+        const pointerAngle = Math.atan2(y - this.centerY, x - this.centerX);
+        this.targetRotation =
+          this.drag.startRotation + this.shortestAngleDelta(pointerAngle - this.drag.startPointerAngle);
+      }
+      return true;
+    }
+
+    endPointer(pointerId) {
+      if (!this.drag || this.drag.pointerId !== pointerId) {
+        return false;
+      }
+      const wasClick = !this.drag.moved;
+      this.drag = null;
+      if (wasClick) {
+        this.toggle();
+      }
+      return true;
+    }
+
+    cancelPointer() {
+      this.drag = null;
+    }
+
+    toggle() {
+      this.targetOpening = this.targetOpening > 0.5 ? 0.08 : 0.82;
+    }
+
+    rotateBy(radians) {
+      this.targetRotation += radians;
+    }
+
+    shortestAngleDelta(angle) {
+      return ((angle + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+    }
+
+    update(deltaSeconds) {
+      const easing = 1 - Math.exp(-deltaSeconds * 8);
+      this.opening += (this.targetOpening - this.opening) * easing;
+      this.rotation += this.shortestAngleDelta(this.targetRotation - this.rotation) * easing;
+    }
+
+    draw(ctx, time) {
+      if (this.radius <= 0) {
+        return;
+      }
+
+      const { centerX: cx, centerY: cy, radius } = this;
+      const outerRadius = radius * 0.91;
+      const innerRadius = radius * (0.1 + this.opening * 0.42);
+      const sector = (Math.PI * 2) / this.bladeCount;
+
+      ctx.save();
+
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.62)';
+      ctx.beginPath();
+      ctx.arc(cx + 2, cy + 5, radius * 1.04, 0, Math.PI * 2);
+      ctx.fill();
+
+      const housing = ctx.createRadialGradient(cx - radius * 0.22, cy - radius * 0.28, 2, cx, cy, radius);
+      housing.addColorStop(0, '#55413a');
+      housing.addColorStop(0.52, PALETTE.charcoalLight);
+      housing.addColorStop(0.82, PALETTE.charcoalDark);
+      housing.addColorStop(1, PALETTE.charcoalDeep);
+      ctx.fillStyle = housing;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = this.isHovered || this.isSelected || this.drag
+        ? 'rgba(255, 150, 54, 0.95)'
+        : 'rgba(223, 139, 83, 0.78)';
+      ctx.lineWidth = this.isSelected || this.drag
+        ? Math.max(3, radius * 0.06)
+        : Math.max(2, radius * 0.045);
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius * 0.94, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(7, 6, 7, 0.92)';
+      ctx.lineWidth = Math.max(2, radius * 0.08);
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius * 0.85, 0, Math.PI * 2);
+      ctx.stroke();
+
+      for (let tick = 0; tick < 32; tick += 1) {
+        const angle = (tick / 32) * Math.PI * 2 + this.rotation;
+        const major = tick % 4 === 0;
+        const start = radius * (major ? 0.88 : 0.9);
+        const end = radius * 0.96;
+        ctx.strokeStyle = major ? PALETTE.copperBright : 'rgba(223, 139, 83, 0.52)';
+        ctx.lineWidth = major ? 1.8 : 1;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(angle) * start, cy + Math.sin(angle) * start);
+        ctx.lineTo(cx + Math.cos(angle) * end, cy + Math.sin(angle) * end);
+        ctx.stroke();
+      }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerRadius, 0, Math.PI * 2);
+      ctx.clip();
+
+      for (let blade = 0; blade < this.bladeCount; blade += 1) {
+        const angle = this.rotation + blade * sector;
+        const shoulderRadius = innerRadius + (outerRadius - innerRadius) * 0.46;
+        const point = (r, a) => ({
+          x: cx + Math.cos(a) * r,
+          y: cy + Math.sin(a) * r,
+        });
+        const outerLeft = point(outerRadius, angle - sector * 0.53);
+        const outerRight = point(outerRadius, angle + sector * 0.4);
+        const shoulderRight = point(shoulderRadius, angle + sector * 0.24);
+        const tipRight = point(innerRadius, angle + sector * 0.08);
+        const tipLeft = point(innerRadius, angle - sector * 0.12);
+        const shoulderLeft = point(shoulderRadius, angle - sector * 0.3);
+
+        const bladeGradient = ctx.createRadialGradient(
+          cx,
+          cy,
+          innerRadius,
+          cx,
+          cy,
+          outerRadius
+        );
+        bladeGradient.addColorStop(0, '#342a29');
+        bladeGradient.addColorStop(0.38, '#67544d');
+        bladeGradient.addColorStop(0.68, '#392e2d');
+        bladeGradient.addColorStop(1, '#1b1719');
+
+        ctx.save();
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
+        ctx.shadowBlur = radius * 0.06;
+        ctx.fillStyle = bladeGradient;
+        ctx.strokeStyle = 'rgba(223, 139, 83, 0.56)';
+        ctx.lineWidth = Math.max(1, radius * 0.018);
+        ctx.beginPath();
+        ctx.moveTo(outerLeft.x, outerLeft.y);
+        ctx.lineTo(outerRight.x, outerRight.y);
+        ctx.quadraticCurveTo(
+          shoulderRight.x + Math.cos(angle + Math.PI / 2) * radius * 0.06,
+          shoulderRight.y + Math.sin(angle + Math.PI / 2) * radius * 0.06,
+          tipRight.x,
+          tipRight.y
+        );
+        ctx.quadraticCurveTo(
+          cx + Math.cos(angle - sector * 0.02) * innerRadius * 0.92,
+          cy + Math.sin(angle - sector * 0.02) * innerRadius * 0.92,
+          tipLeft.x,
+          tipLeft.y
+        );
+        ctx.quadraticCurveTo(shoulderLeft.x, shoulderLeft.y, outerLeft.x, outerLeft.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.strokeStyle = 'rgba(255, 218, 179, 0.34)';
+        ctx.lineWidth = Math.max(1, radius * 0.012);
+        ctx.beginPath();
+        ctx.moveTo(outerLeft.x, outerLeft.y);
+        ctx.quadraticCurveTo(shoulderLeft.x, shoulderLeft.y, tipLeft.x, tipLeft.y);
+        ctx.stroke();
+
+        const pivot = point(radius * 0.77, angle - sector * 0.08);
+        drawRivet(ctx, pivot.x, pivot.y, Math.max(2, radius * 0.035), PALETTE.copperBright);
+      }
+
+      ctx.restore();
+
+      const aperture = ctx.createRadialGradient(
+        cx - innerRadius * 0.18,
+        cy - innerRadius * 0.24,
+        0,
+        cx,
+        cy,
+        Math.max(2, innerRadius)
+      );
+      aperture.addColorStop(0, '#080708');
+      aperture.addColorStop(0.72, '#100b0b');
+      aperture.addColorStop(1, 'rgba(255, 106, 26, 0.34)');
+      ctx.fillStyle = aperture;
+      ctx.beginPath();
+      ctx.arc(cx, cy, innerRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(255, 145, 56, ${(0.2 + Math.sin(time * 2.4) * 0.035).toFixed(3)})`;
+      ctx.lineWidth = Math.max(1, radius * 0.025);
+      ctx.beginPath();
+      ctx.arc(cx, cy, innerRadius * 0.96, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const hubRadius = radius * 0.105;
+      const hubGradient = ctx.createRadialGradient(
+        cx - hubRadius * 0.35,
+        cy - hubRadius * 0.42,
+        1,
+        cx,
+        cy,
+        hubRadius
+      );
+      hubGradient.addColorStop(0, PALETTE.copperBright);
+      hubGradient.addColorStop(0.45, PALETTE.copperMid);
+      hubGradient.addColorStop(1, PALETTE.charcoalDeep);
+      ctx.fillStyle = hubGradient;
+      ctx.beginPath();
+      ctx.arc(cx, cy, hubRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = PALETTE.copperBright;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      drawRivet(ctx, cx, cy, Math.max(2, radius * 0.028), PALETTE.cinderCore);
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 ${clamp(radius * 0.105, 7, 10)}px system-ui, sans-serif`;
+      ctx.fillStyle = PALETTE.textMuted;
+      ctx.fillText('DRAG / Q-E TURN  •  CLICK / O OPEN', cx, cy + radius * 1.15);
+
+      ctx.restore();
+    }
+  }
+
+  /**
    * Coordinates initialization, responsive canvas sizing, loading screen
    * transitions, and the core animation loop for Cinder Aperture.
    */
@@ -2026,6 +2308,7 @@
 
       this.workshopRenderer = new WorkshopRenderer();
       this.puzzleInteraction = new PuzzleInteraction();
+      this.irisShutter = new IrisShutter();
 
       this.handleResize = this.resizeCanvas.bind(this);
       this.loop = this.loop.bind(this);
@@ -2054,19 +2337,36 @@
         if (this.state === GameState.PLAYING) {
           if (event.key === 'ArrowLeft') {
             event.preventDefault();
+            this.irisShutter.isSelected = false;
             this.puzzleInteraction.navigate(-1, 0);
           } else if (event.key === 'ArrowRight') {
             event.preventDefault();
+            this.irisShutter.isSelected = false;
             this.puzzleInteraction.navigate(1, 0);
           } else if (event.key === 'ArrowUp') {
             event.preventDefault();
+            this.irisShutter.isSelected = false;
             this.puzzleInteraction.navigate(0, -1);
           } else if (event.key === 'ArrowDown') {
             event.preventDefault();
+            this.irisShutter.isSelected = false;
             this.puzzleInteraction.navigate(0, 1);
-          } else if (event.key === 'Enter' || event.key === ' ') {
+          } else if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
             event.preventDefault();
+            this.irisShutter.isSelected = false;
             this.puzzleInteraction.activateSelected();
+          } else if (event.key.toLowerCase() === 'q') {
+            this.puzzleInteraction.select(-1);
+            this.irisShutter.isSelected = true;
+            this.irisShutter.rotateBy(-Math.PI / 12);
+          } else if (event.key.toLowerCase() === 'e') {
+            this.puzzleInteraction.select(-1);
+            this.irisShutter.isSelected = true;
+            this.irisShutter.rotateBy(Math.PI / 12);
+          } else if (event.key.toLowerCase() === 'o' && !event.repeat) {
+            this.puzzleInteraction.select(-1);
+            this.irisShutter.isSelected = true;
+            this.irisShutter.toggle();
           }
         }
 
@@ -2140,11 +2440,24 @@
           this.canvas.style.cursor = 'default';
           return;
         }
-        const index = this.puzzleInteraction.hitTest(event.clientX, event.clientY, this.canvas);
+        const point = this.canvasPoint(event);
+        if (this.irisShutter.movePointer(point.x, point.y, event.pointerId)) {
+          this.canvas.style.cursor = 'grabbing';
+          return;
+        }
+        if (this.irisShutter.isHovered) {
+          this.canvas.style.cursor = 'grab';
+          return;
+        }
+        const index = this.puzzleInteraction.hitTest(point.x, point.y);
         this.canvas.style.cursor = index >= 0 ? 'pointer' : 'default';
       });
 
       this.canvas.addEventListener('pointerleave', () => {
+        if (this.irisShutter.drag) {
+          return;
+        }
+        this.irisShutter.isHovered = false;
         this.puzzleInteraction.hoverIndex = -1;
         this.puzzleInteraction.isPointerInside = false;
         this.canvas.style.cursor = 'default';
@@ -2154,20 +2467,57 @@
         if (this.state !== GameState.PLAYING) {
           return;
         }
-        const index = this.puzzleInteraction.hitTest(event.clientX, event.clientY, this.canvas);
+        if (event.button !== 0 || this.irisShutter.drag) {
+          return;
+        }
+        const point = this.canvasPoint(event);
+        if (this.irisShutter.beginPointer(point.x, point.y, event.pointerId)) {
+          this.puzzleInteraction.select(-1);
+          event.preventDefault();
+          this.canvas.setPointerCapture(event.pointerId);
+          this.canvas.style.cursor = 'grabbing';
+          return;
+        }
+        const index = this.puzzleInteraction.hitTest(point.x, point.y);
         if (index >= 0) {
+          this.irisShutter.isSelected = false;
           event.preventDefault();
           this.puzzleInteraction.select(index);
           this.puzzleInteraction.activateSelected();
         } else {
+          this.irisShutter.isSelected = false;
           this.puzzleInteraction.select(-1);
         }
+      });
+
+      this.canvas.addEventListener('pointerup', (event) => {
+        if (this.irisShutter.endPointer(event.pointerId)) {
+          if (this.canvas.hasPointerCapture(event.pointerId)) {
+            this.canvas.releasePointerCapture(event.pointerId);
+          }
+          const point = this.canvasPoint(event);
+          this.irisShutter.isHovered = this.irisShutter.contains(point.x, point.y);
+          this.canvas.style.cursor = this.irisShutter.isHovered ? 'grab' : 'default';
+        }
+      });
+
+      this.canvas.addEventListener('pointercancel', () => {
+        this.irisShutter.cancelPointer();
+        this.canvas.style.cursor = 'default';
       });
 
       if (typeof ResizeObserver !== 'undefined') {
         this.resizeObserver = new ResizeObserver(this.handleResize);
         this.resizeObserver.observe(this.container);
       }
+    }
+
+    canvasPoint(event) {
+      const rect = this.canvas.getBoundingClientRect();
+      return {
+        x: ((event.clientX - rect.left) / Math.max(1, rect.width)) * this.viewport.width,
+        y: ((event.clientY - rect.top) / Math.max(1, rect.height)) * this.viewport.height,
+      };
     }
 
     /**
@@ -2267,13 +2617,15 @@
           this.hideMenu();
           this.closeOutcomePanel();
           this.closePausePanel();
-          if (previousState === GameState.MENU || previousState === GameState.LOADING) {
+          if (previousState !== GameState.PAUSED) {
             this.elapsedSeconds = 0;
             this.puzzleInteraction.reset();
+            this.irisShutter.reset();
           }
           this.canvas.focus({ preventScroll: true });
           break;
         case GameState.PAUSED:
+          this.irisShutter.cancelPointer();
           if (this.pauseButton) {
             this.pauseButton.hidden = true;
           }
@@ -2450,6 +2802,7 @@
       this.elapsedSeconds += deltaSeconds;
       this.workshopRenderer.update(deltaSeconds);
       this.puzzleInteraction.update(deltaSeconds);
+      this.irisShutter.update(deltaSeconds);
     }
 
     render() {
@@ -2463,10 +2816,19 @@
       }
 
       this.workshopRenderer.render(ctx, width, height, dpr, this.elapsedSeconds);
+      const layout = this.workshopRenderer.computeLayout(width, height);
       if (this.state === GameState.PLAYING) {
-        const layout = this.workshopRenderer.computeLayout(width, height);
         this.puzzleInteraction.syncObjects(layout);
         this.puzzleInteraction.render(ctx, this.elapsedSeconds);
+      }
+      if (
+        this.state === GameState.PLAYING ||
+        this.state === GameState.PAUSED ||
+        this.state === GameState.LEVEL_COMPLETE ||
+        this.state === GameState.GAME_OVER
+      ) {
+        this.irisShutter.syncLayout(layout);
+        this.irisShutter.draw(ctx, this.elapsedSeconds);
       }
     }
 
