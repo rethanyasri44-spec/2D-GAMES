@@ -25,6 +25,11 @@
     brownLight: '#4e3121',
     brownHighlight: '#69432d',
 
+    brickDark: '#1b110d',
+    brickMid: '#271813',
+    brickWarm: '#331f17',
+    brickHighlight: '#452a1e',
+
     copperDeep: '#6e3519',
     copperDark: '#944a24',
     copperMid: '#bf6836',
@@ -43,6 +48,15 @@
 
   function clamp(value, min, max) {
     return Math.max(min, Math.min(max, value));
+  }
+
+  /**
+   * Deterministic integer hash in [0, 1) for static stone and brick variation.
+   */
+  function tileHash(row, col, salt = 0) {
+    let n = row * 374761393 + col * 668265263 + salt * 1442695041;
+    n = (n ^ (n >> 13)) * 1274126177;
+    return ((n ^ (n >> 16)) >>> 0) / 4294967295;
   }
 
   /**
@@ -84,10 +98,35 @@
   }
 
   /**
-   * Ambient drifting ember particles rising from the background furnace.
+   * Creates a pre-rendered soft radial sprite canvas for fast particle blitting.
    */
-  class EmberParticleSystem {
-    constructor(count = 34) {
+  function createSoftSprite(size, stops) {
+    const sprite = document.createElement('canvas');
+    sprite.width = size;
+    sprite.height = size;
+    const sCtx = sprite.getContext('2d');
+    const half = size * 0.5;
+    const grad = sCtx.createRadialGradient(half, half, 0, half, half, half);
+    for (const [offset, color] of stops) {
+      grad.addColorStop(offset, color);
+    }
+    sCtx.fillStyle = grad;
+    sCtx.fillRect(0, 0, size, size);
+    return sprite;
+  }
+
+  /**
+   * Subtle drifting smoke wisps rising from the furnace hood and hearth.
+   * Uses a cached offscreen puff sprite for minimal per-frame allocation.
+   */
+  class SmokeParticleSystem {
+    constructor(count = 20) {
+      this.sprite = createSoftSprite(64, [
+        [0, 'rgba(54, 45, 42, 0.55)'],
+        [0.45, 'rgba(38, 31, 30, 0.28)'],
+        [1, 'rgba(20, 16, 16, 0)'],
+      ]);
+
       this.particles = Array.from({ length: count }, (_, index) =>
         this.createParticle(true, index / count)
       );
@@ -95,14 +134,14 @@
 
     createParticle(initial = false, seed = Math.random()) {
       return {
-        offsetX: (Math.random() - 0.5) * 0.9,
+        offsetX: (Math.random() - 0.5) * 0.75,
         progress: initial ? seed : 0,
-        speed: 0.14 + Math.random() * 0.22,
-        driftFreq: 1.5 + Math.random() * 2.5,
-        driftAmp: 6 + Math.random() * 14,
+        speed: 0.085 + Math.random() * 0.075,
+        driftFreq: 0.7 + Math.random() * 0.9,
+        driftAmp: 10 + Math.random() * 18,
         phase: Math.random() * Math.PI * 2,
-        radius: 1.1 + Math.random() * 2.2,
-        warmth: Math.random(),
+        baseSize: 24 + Math.random() * 26,
+        maxAlpha: 0.22 + Math.random() * 0.16,
       };
     }
 
@@ -118,31 +157,98 @@
 
     render(ctx, furnace, time) {
       ctx.save();
+      for (const p of this.particles) {
+        const fadeIn = Math.min(1, p.progress * 4);
+        const fadeOut = 1 - p.progress;
+        const alpha = fadeIn * fadeOut * fadeOut * p.maxAlpha;
+        if (alpha <= 0.008) {
+          continue;
+        }
+
+        const startX = furnace.mouthCenterX + p.offsetX * furnace.mouthWidth * 0.55;
+        const startY = furnace.mouthBottomY - furnace.mouthHeight * 0.72;
+        const riseHeight = furnace.height * 1.15;
+
+        const sway =
+          Math.sin(time * p.driftFreq + p.phase + p.progress * 2.5) * p.driftAmp * p.progress;
+        const x = startX + sway;
+        const y = startY - p.progress * riseHeight;
+        const size = p.baseSize * (0.7 + p.progress * 1.45);
+
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(this.sprite, x - size * 0.5, y - size * 0.5, size, size);
+      }
+      ctx.restore();
+    }
+  }
+
+  /**
+   * Small glowing embers rising from the furnace and drifting gently across
+   * the upper workshop atmosphere.
+   */
+  class EmberParticleSystem {
+    constructor(count = 42) {
+      this.glowSprite = createSoftSprite(24, [
+        [0, 'rgba(255, 224, 150, 0.95)'],
+        [0.35, 'rgba(255, 130, 38, 0.65)'],
+        [1, 'rgba(255, 80, 12, 0)'],
+      ]);
+
+      this.particles = Array.from({ length: count }, (_, index) =>
+        this.createParticle(true, index / count)
+      );
+    }
+
+    createParticle(initial = false, seed = Math.random()) {
+      const ambient = Math.random() > 0.7;
+      return {
+        ambient,
+        offsetX: (Math.random() - 0.5) * (ambient ? 2.4 : 0.95),
+        progress: initial ? seed : 0,
+        speed: ambient ? 0.08 + Math.random() * 0.1 : 0.16 + Math.random() * 0.24,
+        driftFreq: 1.4 + Math.random() * 2.6,
+        driftAmp: 6 + Math.random() * 16,
+        phase: Math.random() * Math.PI * 2,
+        size: 4 + Math.random() * 6,
+      };
+    }
+
+    update(deltaSeconds) {
+      for (let i = 0; i < this.particles.length; i += 1) {
+        const p = this.particles[i];
+        p.progress += p.speed * deltaSeconds;
+        if (p.progress >= 1) {
+          this.particles[i] = this.createParticle(false);
+        }
+      }
+    }
+
+    render(ctx, furnace, layout, time) {
+      ctx.save();
       ctx.globalCompositeOperation = 'lighter';
 
       for (const p of this.particles) {
-        const alpha = Math.sin(p.progress * Math.PI) * 0.85;
+        const alpha = Math.sin(p.progress * Math.PI) * (p.ambient ? 0.55 : 0.92);
         if (alpha <= 0.02) {
           continue;
         }
 
-        const startX = furnace.mouthCenterX + p.offsetX * furnace.mouthWidth * 0.72;
-        const startY = furnace.mouthBottomY - furnace.mouthHeight * 0.2;
-        const riseHeight = furnace.height * 1.45;
+        const startX = p.ambient
+          ? layout.width * 0.5 + p.offsetX * layout.width * 0.28
+          : furnace.mouthCenterX + p.offsetX * furnace.mouthWidth * 0.72;
+        const startY = p.ambient
+          ? layout.floorY - layout.height * 0.08
+          : furnace.mouthBottomY - furnace.mouthHeight * 0.16;
+        const riseHeight = p.ambient ? layout.height * 0.72 : furnace.height * 1.45;
 
         const sway =
-          Math.sin(time * p.driftFreq + p.phase + p.progress * 4) * p.driftAmp * p.progress;
+          Math.sin(time * p.driftFreq + p.phase + p.progress * 4.2) * p.driftAmp * p.progress;
         const x = startX + sway;
         const y = startY - p.progress * riseHeight;
-        const radius = p.radius * (1 - p.progress * 0.45);
+        const size = p.size * (1 - p.progress * 0.42);
 
-        ctx.fillStyle =
-          p.warmth > 0.45
-            ? `rgba(255, 166, 72, ${alpha.toFixed(3)})`
-            : `rgba(255, 102, 26, ${alpha.toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(x, y, radius, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(this.glowSprite, x - size * 0.5, y - size * 0.5, size, size);
       }
 
       ctx.restore();
@@ -150,16 +256,24 @@
   }
 
   /**
-   * Renders the dark blacksmith workshop environment, background furnace,
-   * decorative equipment, and central puzzle area entirely on the Canvas.
+   * Renders a layered 2D fantasy blacksmith bellows room background, decorative
+   * hanging tools & metal objects, glowing furnace, and central puzzle area.
+   * Static masonry, brick floor, and architectural layers are cached offscreen
+   * per viewport size for smooth 60fps HTML5 Canvas performance.
    */
   class WorkshopRenderer {
     constructor() {
-      this.embers = new EmberParticleSystem(36);
+      this.embers = new EmberParticleSystem(44);
+      this.smoke = new SmokeParticleSystem(20);
+      this.staticCache = {
+        canvas: document.createElement('canvas'),
+        key: '',
+      };
     }
 
     update(deltaSeconds) {
       this.embers.update(deltaSeconds);
+      this.smoke.update(deltaSeconds);
     }
 
     /**
@@ -169,11 +283,11 @@
       const compact = width < 760;
       const topBeamH = clamp(height * 0.068, 34, 56);
       const pillarW = clamp(width * 0.042, 18, 52);
-      const floorY = height - clamp(height * 0.12, 54, 112);
+      const floorY = height - clamp(height * 0.14, 60, 128);
 
-      // Large central puzzle area sized to dominate the center without crowding equipment.
+      // Large central puzzle area sized to anchor the screen cleanly.
       const maxPuzzleW = compact ? width * 0.8 : width * 0.54;
-      const maxPuzzleH = compact ? height * 0.44 : height * 0.56;
+      const maxPuzzleH = compact ? height * 0.43 : height * 0.55;
       const puzzleW = clamp(Math.min(maxPuzzleW, maxPuzzleH * 1.14), 220, 620);
       const puzzleH = clamp(puzzleW * 0.86, 190, maxPuzzleH);
       const puzzleX = (width - puzzleW) * 0.5;
@@ -184,7 +298,7 @@
       );
 
       // Background furnace centered above the puzzle area.
-      const furnaceAvailableH = Math.max(110, puzzleY - topBeamH + 14);
+      const furnaceAvailableH = Math.max(112, puzzleY - topBeamH + 14);
       const furnaceW = clamp(puzzleW * 0.56, 150, 320);
       const furnaceH = clamp(furnaceAvailableH * 1.05, 130, 240);
       const furnaceX = (width - furnaceW) * 0.5;
@@ -193,6 +307,12 @@
       const mouthHeight = furnaceH * 0.44;
       const mouthCenterX = width * 0.5;
       const mouthBottomY = furnaceY + furnaceH * 0.86;
+
+      // Bellows positioned immediately left of the furnace, feeding its firebox.
+      const bellowsW = clamp(furnaceW * 0.48, 76, 146);
+      const bellowsH = clamp(furnaceH * 0.44, 54, 102);
+      const bellowsX = Math.max(pillarW + 16, furnaceX - bellowsW - clamp(width * 0.018, 12, 28));
+      const bellowsY = furnaceY + furnaceH * 0.34;
 
       return {
         width,
@@ -219,120 +339,255 @@
           mouthWidth,
           mouthHeight,
         },
+        bellows: {
+          x: bellowsX,
+          y: bellowsY,
+          width: bellowsW,
+          height: bellowsH,
+        },
       };
     }
 
-    render(ctx, width, height, elapsedSeconds) {
-      const layout = this.computeLayout(width, height);
-      const flicker =
-        0.92 +
-        Math.sin(elapsedSeconds * 5.2) * 0.045 +
-        Math.sin(elapsedSeconds * 11.7) * 0.035;
+    /**
+     * Rebuilds the offscreen static background canvas only when dimensions or DPR change.
+     */
+    ensureStaticBackground(layout, dpr) {
+      const key = `${layout.width}x${layout.height}@${dpr}`;
+      if (this.staticCache.key === key) {
+        return;
+      }
 
-      this.renderBackdrop(ctx, layout, flicker);
-      this.renderFurnace(ctx, layout, elapsedSeconds, flicker);
-      this.embers.render(ctx, layout.furnace, elapsedSeconds);
-      this.renderEquipment(ctx, layout, elapsedSeconds, flicker);
+      const offCanvas = this.staticCache.canvas;
+      offCanvas.width = Math.floor(layout.width * dpr);
+      offCanvas.height = Math.floor(layout.height * dpr);
+      const offCtx = offCanvas.getContext('2d');
+      offCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      // Layer 1: Far stone walls, recessed fantasy arches, and brick floor.
+      this.renderStaticStoneWalls(offCtx, layout);
+      this.renderStaticBrickFloor(offCtx, layout);
+
+      // Layer 2: Mid-ground beams, pillars, hanging wall tools, metal objects, and furnace shell.
+      this.renderStaticArchitecture(offCtx, layout);
+      this.renderStaticHangingProps(offCtx, layout);
+      this.renderStaticFurnaceBody(offCtx, layout);
+
+      this.staticCache.key = key;
+    }
+
+    render(ctx, width, height, dpr, elapsedSeconds) {
+      const layout = this.computeLayout(width, height);
+      this.ensureStaticBackground(layout, dpr);
+
+      const bellowsCycle = Math.sin(elapsedSeconds * 1.15);
+      const bellowsCompression = (bellowsCycle + 1) * 0.5;
+      const flicker =
+        0.91 +
+        Math.sin(elapsedSeconds * 5.2) * 0.045 +
+        Math.sin(elapsedSeconds * 11.7) * 0.03 +
+        bellowsCompression * 0.04;
+
+      // Blit cached static stone walls, brick floor, beams, wall props, and furnace shell.
+      ctx.drawImage(this.staticCache.canvas, 0, 0, width, height);
+
+      // Dynamic Layer 2b: Warm flickering forge light wash & animated bellows + firebox.
+      this.renderDynamicForgeLight(ctx, layout, flicker);
+      this.renderAnimatedBellows(ctx, layout, bellowsCompression, elapsedSeconds);
+      this.renderFurnaceFire(ctx, layout, elapsedSeconds, flicker);
+
+      // Dynamic Layer 3: Subtle rising smoke wisps and small glowing embers.
+      this.smoke.render(ctx, layout.furnace, elapsedSeconds);
+      this.embers.render(ctx, layout.furnace, layout, elapsedSeconds);
+
+      // Dynamic Layer 4: Foreground workshop equipment, central puzzle area, and vignette.
+      this.renderForegroundEquipment(ctx, layout, elapsedSeconds, flicker);
       this.renderPuzzleArea(ctx, layout, flicker);
       this.renderHeaderPlaque(ctx, layout);
       this.renderVignette(ctx, layout);
     }
 
-    renderBackdrop(ctx, layout, flicker) {
-      const { width, height, topBeamH, pillarW, floorY, furnace } = layout;
+    /**
+     * Layer 1A: Detailed fantasy stone walls with varied masonry blocks, beveled
+     * highlights, recessed stone arch niches, and soot shading toward the rafters.
+     */
+    renderStaticStoneWalls(ctx, layout) {
+      const { width, floorY, topBeamH, pillarW, compact } = layout;
 
-      // Base charcoal stone wall gradient.
+      // Base charcoal mortar backdrop.
       const wallGrad = ctx.createLinearGradient(0, 0, 0, floorY);
-      wallGrad.addColorStop(0, PALETTE.charcoalDeep);
-      wallGrad.addColorStop(0.55, PALETTE.charcoalDark);
-      wallGrad.addColorStop(1, PALETTE.brownDeep);
+      wallGrad.addColorStop(0, '#090708');
+      wallGrad.addColorStop(0.55, '#120e10');
+      wallGrad.addColorStop(1, '#1a110d');
       ctx.fillStyle = wallGrad;
-      ctx.fillRect(0, 0, width, height);
+      ctx.fillRect(0, 0, width, floorY);
 
-      // Staggered stone masonry blocks across the back wall.
-      const brickW = clamp(width * 0.065, 52, 92);
-      const brickH = clamp(height * 0.048, 28, 44);
-      const rows = Math.ceil(floorY / brickH);
-      const cols = Math.ceil(width / brickW) + 1;
+      // Staggered chiseled stone masonry blocks.
+      const stoneW = clamp(width * 0.068, 52, 92);
+      const stoneH = clamp(floorY * 0.068, 26, 42);
+      const rows = Math.ceil(floorY / stoneH);
+      const cols = Math.ceil(width / stoneW) + 1;
+
+      const stoneShades = ['#171315', '#1b1618', '#141113', '#201a1c', '#181415'];
 
       for (let row = 0; row < rows; row += 1) {
-        const y = row * brickH;
-        const offset = (row % 2) * (brickW * 0.5);
+        const y = row * stoneH;
+        const offset = (row % 2) * (stoneW * 0.48);
+
         for (let col = -1; col < cols; col += 1) {
-          const x = col * brickW + offset;
-          const toneSeed = ((row * 7 + col * 13) & 3);
-          const shades = ['#171315', '#1b1618', '#141112', '#1f191b'];
-          ctx.fillStyle = shades[toneSeed];
-          ctx.fillRect(x + 1.5, y + 1.5, brickW - 3, brickH - 3);
+          const h = tileHash(row, col, 1);
+          const wJitter = (h - 0.5) * 6;
+          const x = col * stoneW + offset + wJitter;
+          const shadeIndex = Math.floor(tileHash(row, col, 2) * stoneShades.length);
+
+          ctx.fillStyle = stoneShades[shadeIndex];
+          roundedRectPath(ctx, x + 2, y + 2, stoneW - 4, stoneH - 4, 4);
+          ctx.fill();
+
+          // Subtle chiseled top-edge highlight and bottom shadow.
+          ctx.fillStyle = 'rgba(255, 224, 198, 0.03)';
+          ctx.fillRect(x + 4, y + 2.5, stoneW - 8, 1.5);
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+          ctx.fillRect(x + 3, y + stoneH - 3.5, stoneW - 6, 1.8);
+
+          // Occasional stone crack detail.
+          if (tileHash(row, col, 3) > 0.84) {
+            ctx.strokeStyle = 'rgba(8, 6, 7, 0.55)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(x + stoneW * 0.35, y + 4);
+            ctx.lineTo(x + stoneW * 0.44, y + stoneH * 0.52);
+            ctx.lineTo(x + stoneW * 0.38, y + stoneH - 5);
+            ctx.stroke();
+          }
         }
       }
 
-      // Warm radial light cast across the workshop walls by the furnace.
+      // Recessed fantasy stone arch alcoves flanking the room on desktop/tablet widths.
+      if (!compact) {
+        const alcoveW = clamp(width * 0.16, 120, 210);
+        const alcoveH = clamp(floorY * 0.54, 210, 340);
+        const alcoveTopY = topBeamH + floorY * 0.08;
+        const leftAlcoveX = pillarW + (layout.puzzle.x - pillarW - alcoveW) * 0.42;
+        const rightAlcoveX =
+          layout.puzzle.x +
+          layout.puzzle.width +
+          (width - pillarW - (layout.puzzle.x + layout.puzzle.width) - alcoveW) * 0.58;
+
+        this.drawRecessedStoneArch(ctx, leftAlcoveX, alcoveTopY, alcoveW, alcoveH);
+        this.drawRecessedStoneArch(ctx, rightAlcoveX, alcoveTopY, alcoveW, alcoveH);
+      }
+
+      // Stone baseboard plinth separating walls from the brick floor.
+      const plinthH = 14;
+      ctx.fillStyle = PALETTE.charcoalMid;
+      ctx.fillRect(0, floorY - plinthH, width, plinthH);
+      ctx.fillStyle = 'rgba(255, 200, 150, 0.06)';
+      ctx.fillRect(0, floorY - plinthH, width, 2);
+      ctx.fillStyle = PALETTE.charcoalDeep;
+      ctx.fillRect(0, floorY - 3, width, 3);
+
+      // Upper ceiling soot shadow gradient.
+      const sootGrad = ctx.createLinearGradient(0, topBeamH, 0, topBeamH + 110);
+      sootGrad.addColorStop(0, 'rgba(6, 5, 6, 0.72)');
+      sootGrad.addColorStop(1, 'rgba(6, 5, 6, 0)');
+      ctx.fillStyle = sootGrad;
+      ctx.fillRect(0, topBeamH, width, 110);
+    }
+
+    drawRecessedStoneArch(ctx, x, y, width, height) {
+      const archR = width * 0.5;
+      const springY = y + archR;
+
       ctx.save();
-      const glowRadius = Math.max(width, height) * 0.62;
-      const forgeWash = ctx.createRadialGradient(
-        furnace.mouthCenterX,
-        furnace.mouthBottomY - furnace.mouthHeight * 0.3,
-        12,
-        furnace.mouthCenterX,
-        furnace.mouthBottomY,
-        glowRadius
-      );
-      forgeWash.addColorStop(0, `rgba(255, 126, 38, ${(0.24 * flicker).toFixed(3)})`);
-      forgeWash.addColorStop(0.35, `rgba(191, 104, 54, ${(0.12 * flicker).toFixed(3)})`);
-      forgeWash.addColorStop(1, 'rgba(12, 10, 11, 0)');
-      ctx.fillStyle = forgeWash;
-      ctx.fillRect(0, 0, width, floorY);
-      ctx.restore();
-
-      // Dark brown timber workshop floor with plank lines.
-      const floorGrad = ctx.createLinearGradient(0, floorY, 0, height);
-      floorGrad.addColorStop(0, PALETTE.brownDark);
-      floorGrad.addColorStop(0.3, PALETTE.brownDeep);
-      floorGrad.addColorStop(1, PALETTE.charcoalDeep);
-      ctx.fillStyle = floorGrad;
-      ctx.fillRect(0, floorY, width, height - floorY);
-
-      ctx.strokeStyle = 'rgba(12, 10, 11, 0.7)';
-      ctx.lineWidth = 1.5;
+      // Deep inner alcove shadow.
       ctx.beginPath();
-      ctx.moveTo(0, floorY);
-      ctx.lineTo(width, floorY);
+      ctx.arc(x + archR, springY, archR, Math.PI, 0);
+      ctx.lineTo(x + width, y + height);
+      ctx.lineTo(x, y + height);
+      ctx.closePath();
+
+      const alcoveGrad = ctx.createLinearGradient(0, y, 0, y + height);
+      alcoveGrad.addColorStop(0, 'rgba(8, 6, 7, 0.72)');
+      alcoveGrad.addColorStop(1, 'rgba(14, 10, 11, 0.42)');
+      ctx.fillStyle = alcoveGrad;
+      ctx.fill();
+
+      // Stone arch border ring.
+      ctx.strokeStyle = PALETTE.charcoalLight;
+      ctx.lineWidth = 6;
       ctx.stroke();
 
-      const plankStep = clamp(width / 10, 64, 150);
-      ctx.strokeStyle = 'rgba(12, 10, 11, 0.55)';
-      ctx.lineWidth = 1.2;
-      for (let px = width * 0.5; px < width; px += plankStep) {
-        const tilt = (px - width * 0.5) * 0.14;
-        ctx.beginPath();
-        ctx.moveTo(px, floorY);
-        ctx.lineTo(px + tilt, height);
-        ctx.stroke();
-      }
-      for (let px = width * 0.5 - plankStep; px > 0; px -= plankStep) {
-        const tilt = (px - width * 0.5) * 0.14;
-        ctx.beginPath();
-        ctx.moveTo(px, floorY);
-        ctx.lineTo(px + tilt, height);
-        ctx.stroke();
-      }
+      ctx.strokeStyle = 'rgba(255, 190, 130, 0.06)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(x + archR, springY, archR + 3, Math.PI, 0);
+      ctx.stroke();
+      ctx.restore();
+    }
 
-      // Warm floor reflection under the furnace / central table.
-      const floorGlow = ctx.createRadialGradient(
-        width * 0.5,
-        floorY + 12,
-        10,
-        width * 0.5,
-        floorY + 12,
-        width * 0.42
-      );
-      floorGlow.addColorStop(0, `rgba(255, 118, 36, ${(0.16 * flicker).toFixed(3)})`);
-      floorGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = floorGlow;
-      ctx.fillRect(0, floorY, width, height - floorY);
+    /**
+     * Layer 1B: Weathered staggered brick floor with charcoal/dark-brown clay tones,
+     * recessed mortar lines, and subtle foreground perspective depth.
+     */
+    renderStaticBrickFloor(ctx, layout) {
+      const { width, height, floorY } = layout;
+      const floorH = height - floorY;
 
-      // Left and right dark-brown support pillars with copper collars.
+      // Dark mortar bed.
+      const mortarGrad = ctx.createLinearGradient(0, floorY, 0, height);
+      mortarGrad.addColorStop(0, '#0e0908');
+      mortarGrad.addColorStop(1, '#070505');
+      ctx.fillStyle = mortarGrad;
+      ctx.fillRect(0, floorY, width, floorH);
+
+      const brickShades = [
+        PALETTE.brickDark,
+        PALETTE.brickMid,
+        PALETTE.brickWarm,
+        '#231511',
+        PALETTE.brickHighlight,
+      ];
+
+      let cursorY = floorY + 2;
+      let rowIndex = 0;
+
+      while (cursorY < height) {
+        const depthT = (cursorY - floorY) / Math.max(1, floorH);
+        const rowH = Math.round(13 + depthT * 11);
+        const brickW = Math.round(44 + depthT * 26);
+        const stagger = (rowIndex % 2) * (brickW * 0.5);
+        const cols = Math.ceil(width / brickW) + 2;
+
+        for (let col = -1; col < cols; col += 1) {
+          const h1 = tileHash(rowIndex, col, 11);
+          const h2 = tileHash(rowIndex, col, 17);
+          const bx = col * brickW + stagger + (h1 - 0.5) * 4;
+          const shade = brickShades[Math.floor(h2 * brickShades.length)];
+
+          ctx.fillStyle = shade;
+          roundedRectPath(ctx, bx + 1.5, cursorY + 1, brickW - 3, rowH - 2.5, 2.5);
+          ctx.fill();
+
+          // Warm top bevel & dark bottom edge for crisp 2D brick relief.
+          ctx.fillStyle = 'rgba(223, 139, 83, 0.06)';
+          ctx.fillRect(bx + 3, cursorY + 1.5, brickW - 6, 1.4);
+
+          ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+          ctx.fillRect(bx + 2, cursorY + rowH - 2.5, brickW - 4, 1.5);
+        }
+
+        cursorY += rowH;
+        rowIndex += 1;
+      }
+    }
+
+    /**
+     * Layer 2A: Dark timber pillars, overhead beams, rafters, and copper gussets.
+     */
+    renderStaticArchitecture(ctx, layout) {
+      const { width, height, topBeamH, pillarW } = layout;
+
+      // Left and right dark-brown support pillars.
       this.drawTimberPillar(ctx, 0, 0, pillarW, height);
       this.drawTimberPillar(ctx, width - pillarW, 0, pillarW, height);
 
@@ -344,10 +599,11 @@
       ctx.fillStyle = beamGrad;
       ctx.fillRect(0, 0, width, topBeamH);
 
-      ctx.fillStyle = 'rgba(223, 139, 83, 0.16)';
+      // Horizontal copper edge strip & rivets along the overhead beam.
+      ctx.fillStyle = 'rgba(223, 139, 83, 0.18)';
       ctx.fillRect(0, topBeamH - 2, width, 2);
 
-      // Corner copper gusset brackets where beam meets pillars.
+      // Corner copper gusset brackets.
       this.drawCornerBracket(ctx, pillarW, topBeamH, 1, 1);
       this.drawCornerBracket(ctx, width - pillarW, topBeamH, -1, 1);
     }
@@ -360,8 +616,7 @@
       ctx.fillStyle = grad;
       ctx.fillRect(x, y, width, height);
 
-      // Subtle vertical wood grain lines.
-      ctx.strokeStyle = 'rgba(12, 10, 11, 0.4)';
+      ctx.strokeStyle = 'rgba(12, 10, 11, 0.45)';
       ctx.lineWidth = 1;
       for (let i = 1; i <= 2; i += 1) {
         const gx = x + (width * i) / 3;
@@ -370,10 +625,19 @@
         ctx.lineTo(gx, y + height);
         ctx.stroke();
       }
+
+      // Iron/copper strap bands binding the timber pillars.
+      for (const bandY of [height * 0.28, height * 0.68]) {
+        ctx.fillStyle = PALETTE.charcoalMid;
+        ctx.fillRect(x, bandY, width, 8);
+        ctx.fillStyle = PALETTE.copperDark;
+        ctx.fillRect(x + 2, bandY + 1.5, width - 4, 2);
+        drawRivet(ctx, x + width * 0.5, bandY + 4, 1.8);
+      }
     }
 
     drawCornerBracket(ctx, originX, originY, dirX, dirY) {
-      const size = 26;
+      const size = 28;
       ctx.save();
       ctx.fillStyle = PALETTE.copperDark;
       ctx.beginPath();
@@ -387,36 +651,243 @@
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      drawRivet(ctx, originX + 7 * dirX, originY + 7 * dirY, 2);
+      drawRivet(ctx, originX + 8 * dirX, originY + 8 * dirY, 2);
       ctx.restore();
     }
 
-    renderFurnace(ctx, layout, time, flicker) {
+    /**
+     * Layer 2B: Hanging blacksmith tools and forged metal objects mounted on
+     * walls and suspended from the overhead beams.
+     */
+    renderStaticHangingProps(ctx, layout) {
+      const { width, height, compact, pillarW, topBeamH, puzzle } = layout;
+      const leftSpace = puzzle.x - pillarW;
+      const rightSpace = width - pillarW - (puzzle.x + puzzle.width);
+      const scale = compact ? clamp(width / 620, 0.58, 0.82) : clamp(width / 1280, 0.78, 1.15);
+
+      // Left wall tool rack (hammer, tongs, rasp, hanging horseshoe).
+      if (!compact || leftSpace > 44) {
+        const rackX = pillarW + Math.max(16, leftSpace * 0.12);
+        const rackY = topBeamH + height * 0.16;
+        this.drawLeftToolRack(ctx, rackX, rackY, scale * 0.92);
+      }
+
+      // Right wall hanging tools & metal objects (shears, forged ring, ladle, metal bar).
+      if (!compact && rightSpace > 120) {
+        const rightRackX = puzzle.x + puzzle.width + rightSpace * 0.48;
+        const rightRackY = topBeamH + height * 0.13;
+        this.drawRightHangingMetalRack(ctx, rightRackX, rightRackY, scale * 0.92);
+      }
+
+      // Hanging iron chains and forged metal objects from the ceiling beam.
+      if (!compact) {
+        const leftChainX = pillarW + leftSpace * 0.72;
+        this.drawHangingMetalCluster(ctx, leftChainX, topBeamH, scale, 'ring');
+
+        const rightChainX = puzzle.x + puzzle.width + rightSpace * 0.18;
+        this.drawHangingMetalCluster(ctx, rightChainX, topBeamH, scale, 'ladle');
+      }
+    }
+
+    drawLeftToolRack(ctx, x, y, scale) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(scale, scale);
+
+      const rackW = 128;
+      const rackH = 14;
+
+      // Drop shadow on stone wall.
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+      roundedRectPath(ctx, 2, 4, rackW, rackH, 3);
+      ctx.fill();
+
+      // Dark brown wooden mounting bar.
+      ctx.fillStyle = PALETTE.brownDark;
+      roundedRectPath(ctx, 0, 0, rackW, rackH, 3);
+      ctx.fill();
+      ctx.strokeStyle = PALETTE.brownHighlight;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      drawRivet(ctx, 9, 7, 2.2);
+      drawRivet(ctx, rackW - 9, 7, 2.2);
+
+      // 1. Cross-peen blacksmith hammer.
+      ctx.fillStyle = PALETTE.brownLight;
+      ctx.fillRect(21, 6, 6, 66);
+      ctx.fillStyle = PALETTE.charcoalLight;
+      roundedRectPath(ctx, 10, 2, 28, 12, 3);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.copperLight;
+      ctx.fillRect(11, 3, 26, 2);
+
+      // 2. Long forging tongs.
+      ctx.strokeStyle = PALETTE.charcoalRim;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(51, 8);
+      ctx.lineTo(56, 32);
+      ctx.lineTo(51, 74);
+      ctx.moveTo(61, 8);
+      ctx.lineTo(56, 32);
+      ctx.lineTo(61, 74);
+      ctx.stroke();
+      drawRivet(ctx, 56, 32, 2.4, PALETTE.copperMid);
+
+      // 3. Metal rasp / file.
+      ctx.fillStyle = PALETTE.copperDark;
+      roundedRectPath(ctx, 79, 6, 7, 18, 2);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.charcoalLight;
+      ctx.fillRect(80, 24, 5, 42);
+      ctx.strokeStyle = PALETTE.charcoalRim;
+      ctx.lineWidth = 1;
+      for (let fy = 28; fy < 62; fy += 5) {
+        ctx.beginPath();
+        ctx.moveTo(80, fy);
+        ctx.lineTo(85, fy + 2);
+        ctx.stroke();
+      }
+
+      // 4. Forged iron horseshoe hanging on copper peg.
+      drawRivet(ctx, 108, 7, 2.4, PALETTE.copperMid);
+      ctx.strokeStyle = PALETTE.charcoalRim;
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.arc(108, 22, 11, Math.PI * 0.2, Math.PI * 0.8, true);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    drawRightHangingMetalRack(ctx, centerX, y, scale) {
+      ctx.save();
+      ctx.translate(centerX, y);
+      ctx.scale(scale, scale);
+
+      const rackW = 122;
+      const rackH = 13;
+
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+      roundedRectPath(ctx, -rackW * 0.5 + 2, 4, rackW, rackH, 3);
+      ctx.fill();
+
+      ctx.fillStyle = PALETTE.brownDark;
+      roundedRectPath(ctx, -rackW * 0.5, 0, rackW, rackH, 3);
+      ctx.fill();
+      ctx.strokeStyle = PALETTE.brownHighlight;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      drawRivet(ctx, -rackW * 0.5 + 9, 6.5, 2.1);
+      drawRivet(ctx, rackW * 0.5 - 9, 6.5, 2.1);
+
+      // Hanging heavy metal pincers.
+      ctx.strokeStyle = PALETTE.charcoalRim;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-36, 9);
+      ctx.quadraticCurveTo(-44, 18, -32, 27);
+      ctx.lineTo(-37, 66);
+      ctx.moveTo(-26, 9);
+      ctx.quadraticCurveTo(-18, 18, -32, 27);
+      ctx.lineTo(-27, 66);
+      ctx.stroke();
+      drawRivet(ctx, -32, 27, 2.3, PALETTE.copperMid);
+
+      // Hanging forged copper medallion / gear plate.
+      drawRivet(ctx, 2, 7, 2.2);
+      ctx.strokeStyle = PALETTE.copperMid;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(2, 7);
+      ctx.lineTo(2, 22);
+      ctx.stroke();
+
+      ctx.fillStyle = PALETTE.copperDark;
+      ctx.beginPath();
+      ctx.arc(2, 34, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = PALETTE.copperLight;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = PALETTE.charcoalDark;
+      ctx.beginPath();
+      ctx.arc(2, 34, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Hanging iron pry-bar / chisel.
+      drawRivet(ctx, 36, 7, 2.2);
+      ctx.fillStyle = PALETTE.charcoalLight;
+      roundedRectPath(ctx, 33, 9, 6, 52, 2);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.copperMid;
+      ctx.fillRect(32, 20, 8, 5);
+
+      ctx.restore();
+    }
+
+    drawHangingMetalCluster(ctx, x, ceilingY, scale, kind) {
+      ctx.save();
+      ctx.translate(x, ceilingY);
+      ctx.scale(scale, scale);
+
+      const chainLinks = kind === 'ring' ? 5 : 7;
+      const linkH = 7;
+
+      // Suspended iron chain links.
+      ctx.strokeStyle = PALETTE.charcoalRim;
+      ctx.lineWidth = 2;
+      for (let i = 0; i < chainLinks; i += 1) {
+        const ly = i * (linkH - 1.5);
+        ctx.beginPath();
+        ctx.ellipse(0, ly + linkH * 0.5, 3, linkH * 0.55, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      const endY = chainLinks * (linkH - 1.5);
+
+      if (kind === 'ring') {
+        // Forged iron hook & heavy metal ring.
+        ctx.strokeStyle = PALETTE.copperMid;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, endY + 12, 11, 0, Math.PI * 2);
+        ctx.stroke();
+      } else {
+        // Hanging iron/copper casting ladle.
+        ctx.fillStyle = PALETTE.charcoalRim;
+        ctx.fillRect(-1.5, endY, 3, 28);
+        ctx.fillStyle = PALETTE.copperDark;
+        ctx.beginPath();
+        ctx.arc(0, endY + 32, 9, 0, Math.PI);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = PALETTE.copperLight;
+        ctx.fillRect(-9, endY + 30.5, 18, 2);
+      }
+
+      ctx.restore();
+    }
+
+    /**
+     * Layer 2C: Static masonry chimney, copper straps, and furnace stone shell.
+     */
+    renderStaticFurnaceBody(ctx, layout) {
       const { x, y, width, height, mouthCenterX, mouthBottomY, mouthWidth, mouthHeight } =
         layout.furnace;
 
       ctx.save();
 
-      // Copper exhaust pipe feeding out the left side of the chimney.
-      const pipeY = y + height * 0.22;
-      const pipeH = Math.max(12, height * 0.085);
-      const pipeGrad = ctx.createLinearGradient(0, pipeY, 0, pipeY + pipeH);
-      pipeGrad.addColorStop(0, PALETTE.copperDeep);
-      pipeGrad.addColorStop(0.35, PALETTE.copperLight);
-      pipeGrad.addColorStop(1, PALETTE.copperDeep);
-      ctx.fillStyle = pipeGrad;
-      ctx.fillRect(x - width * 0.24, pipeY, width * 0.34, pipeH);
-      ctx.fillStyle = PALETTE.copperMid;
-      ctx.fillRect(x - width * 0.14, pipeY - 2, 6, pipeH + 4);
-
-      // Tapered chimney hood extending to the top beam.
-      const chimneyTopW = width * 0.52;
-      const chimneyBaseW = width * 0.86;
+      // Tapered chimney hood extending up into the rafters.
+      const chimneyTopW = width * 0.54;
+      const chimneyBaseW = width * 0.88;
       const chimneyJoinY = y + height * 0.34;
       const hoodGrad = ctx.createLinearGradient(x, y, x + width, y);
-      hoodGrad.addColorStop(0, PALETTE.charcoalDark);
+      hoodGrad.addColorStop(0, PALETTE.charcoalDeep);
       hoodGrad.addColorStop(0.5, PALETTE.charcoalMid);
-      hoodGrad.addColorStop(1, PALETTE.charcoalDark);
+      hoodGrad.addColorStop(1, PALETTE.charcoalDeep);
       ctx.fillStyle = hoodGrad;
       ctx.beginPath();
       ctx.moveTo(mouthCenterX - chimneyTopW * 0.5, 0);
@@ -449,6 +920,17 @@
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
+      // Decorative masonry lines on furnace body.
+      ctx.strokeStyle = 'rgba(10, 8, 9, 0.55)';
+      ctx.lineWidth = 1.2;
+      for (const rowFrac of [0.5, 0.68]) {
+        const ry = y + height * rowFrac;
+        ctx.beginPath();
+        ctx.moveTo(x + 8, ry);
+        ctx.lineTo(x + width - 8, ry);
+        ctx.stroke();
+      }
+
       // Copper cornice trim across furnace shoulder.
       ctx.fillStyle = PALETTE.copperMid;
       roundedRectPath(ctx, x - 6, chimneyJoinY - 8, width + 12, 9, 4);
@@ -456,21 +938,190 @@
       ctx.fillStyle = PALETTE.copperBright;
       ctx.fillRect(x, chimneyJoinY - 7, width, 1.5);
 
-      // Recessed dark arch around the firebox mouth.
+      // Stone arch voussoir ring around firebox opening.
       const archRadius = mouthWidth * 0.5;
       const archTopY = mouthBottomY - mouthHeight;
       const springY = archTopY + archRadius * 0.85;
 
-      // Stone arch voussoir ring.
       ctx.fillStyle = PALETTE.charcoalLight;
       ctx.beginPath();
-      ctx.arc(mouthCenterX, springY, archRadius + 10, Math.PI, 0);
-      ctx.lineTo(mouthCenterX + archRadius + 10, mouthBottomY + 2);
-      ctx.lineTo(mouthCenterX - archRadius - 10, mouthBottomY + 2);
+      ctx.arc(mouthCenterX, springY, archRadius + 11, Math.PI, 0);
+      ctx.lineTo(mouthCenterX + archRadius + 11, mouthBottomY + 2);
+      ctx.lineTo(mouthCenterX - archRadius - 11, mouthBottomY + 2);
       ctx.closePath();
       ctx.fill();
 
-      // Inner firebox cavity.
+      // Hearth sill ledge.
+      ctx.fillStyle = PALETTE.charcoalLight;
+      roundedRectPath(
+        ctx,
+        mouthCenterX - archRadius - 16,
+        mouthBottomY - 2,
+        mouthWidth + 32,
+        10,
+        3
+      );
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    /**
+     * Dynamic warm light cast from the glowing furnace across stone walls and brick floor.
+     */
+    renderDynamicForgeLight(ctx, layout, flicker) {
+      const { width, height, floorY, furnace } = layout;
+
+      ctx.save();
+      const glowRadius = Math.max(width, height) * 0.58;
+      const forgeWash = ctx.createRadialGradient(
+        furnace.mouthCenterX,
+        furnace.mouthBottomY - furnace.mouthHeight * 0.3,
+        14,
+        furnace.mouthCenterX,
+        furnace.mouthBottomY,
+        glowRadius
+      );
+      forgeWash.addColorStop(0, `rgba(255, 130, 38, ${(0.26 * flicker).toFixed(3)})`);
+      forgeWash.addColorStop(0.36, `rgba(191, 104, 54, ${(0.12 * flicker).toFixed(3)})`);
+      forgeWash.addColorStop(1, 'rgba(12, 10, 11, 0)');
+      ctx.fillStyle = forgeWash;
+      ctx.fillRect(0, 0, width, floorY);
+
+      // Warm floor reflection bouncing across the foreground brick floor.
+      const floorGlow = ctx.createRadialGradient(
+        width * 0.5,
+        floorY + 14,
+        10,
+        width * 0.5,
+        floorY + 14,
+        width * 0.45
+      );
+      floorGlow.addColorStop(0, `rgba(255, 118, 36, ${(0.2 * flicker).toFixed(3)})`);
+      floorGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = floorGlow;
+      ctx.fillRect(0, floorY, width, height - floorY);
+      ctx.restore();
+    }
+
+    /**
+     * Animated fantasy blacksmith bellows feeding air via a copper tuyere pipe
+     * into the left side of the furnace.
+     */
+    renderAnimatedBellows(ctx, layout, compression, _time) {
+      const { bellows, furnace } = layout;
+      const { x, y, width, height } = bellows;
+
+      ctx.save();
+
+      // Copper tuyere nozzle & angled air pipe connecting bellows to the furnace.
+      const nozzleX = x + width * 0.88;
+      const nozzleY = y + height * 0.52;
+      const targetX = furnace.x + 10;
+      const targetY = furnace.mouthBottomY - furnace.mouthHeight * 0.24;
+
+      ctx.strokeStyle = PALETTE.copperDark;
+      ctx.lineWidth = clamp(height * 0.14, 7, 13);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(nozzleX, nozzleY);
+      ctx.lineTo(targetX, targetY);
+      ctx.stroke();
+
+      ctx.strokeStyle = PALETTE.copperLight;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(nozzleX, nozzleY - 2);
+      ctx.lineTo(targetX, targetY - 2);
+      ctx.stroke();
+
+      // Timber mounting post behind bellows.
+      ctx.fillStyle = PALETTE.brownDeep;
+      ctx.fillRect(x + width * 0.14, y - height * 0.18, 10, height * 1.38);
+
+      // Breathing offset for top paddle and pleated leather folds.
+      const breatheOffset = (0.5 - compression) * (height * 0.14);
+      const topLeftY = y + breatheOffset;
+      const bottomLeftY = y + height - breatheOffset * 0.35;
+      const tipX = x + width * 0.92;
+      const tipY = nozzleY;
+
+      // Pleated leather accordion chamber.
+      const leatherGrad = ctx.createLinearGradient(x, topLeftY, x, bottomLeftY);
+      leatherGrad.addColorStop(0, '#2a1b17');
+      leatherGrad.addColorStop(0.5, '#1d1210');
+      leatherGrad.addColorStop(1, '#140c0b');
+      ctx.fillStyle = leatherGrad;
+
+      ctx.beginPath();
+      ctx.moveTo(x + width * 0.1, topLeftY + 5);
+      ctx.lineTo(tipX, tipY - 5);
+      ctx.lineTo(tipX, tipY + 5);
+      ctx.lineTo(x + width * 0.1, bottomLeftY - 5);
+      ctx.closePath();
+      ctx.fill();
+
+      // Pleat rib creases across leather body.
+      ctx.strokeStyle = 'rgba(223, 139, 83, 0.18)';
+      ctx.lineWidth = 1.2;
+      const ribs = 4;
+      for (let i = 1; i <= ribs; i += 1) {
+        const t = i / (ribs + 1);
+        const rx = x + width * (0.1 + t * 0.76);
+        const topRibY = topLeftY + 5 + t * (tipY - 5 - (topLeftY + 5));
+        const botRibY = bottomLeftY - 5 + t * (tipY + 5 - (bottomLeftY - 5));
+        ctx.beginPath();
+        ctx.moveTo(rx, topRibY);
+        ctx.lineTo(rx - 4, (topRibY + botRibY) * 0.5);
+        ctx.lineTo(rx, botRibY);
+        ctx.stroke();
+      }
+
+      // Top and bottom dark-brown oak paddles with copper tips.
+      ctx.strokeStyle = PALETTE.brownMid;
+      ctx.lineWidth = 7;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x, topLeftY);
+      ctx.lineTo(tipX, tipY - 5);
+      ctx.moveTo(x, bottomLeftY);
+      ctx.lineTo(tipX, tipY + 5);
+      ctx.stroke();
+
+      // Copper nozzle collar at tip.
+      ctx.fillStyle = PALETTE.copperMid;
+      roundedRectPath(ctx, tipX - 8, tipY - 8, 15, 16, 4);
+      ctx.fill();
+      drawRivet(ctx, tipX - 1, tipY, 1.8, PALETTE.copperBright);
+
+      // Hanging pull-chain & wooden handle on left end of top paddle.
+      const handleX = x + 4;
+      ctx.strokeStyle = PALETTE.charcoalRim;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(handleX, topLeftY);
+      ctx.lineTo(handleX, topLeftY + height * 0.58);
+      ctx.stroke();
+
+      ctx.fillStyle = PALETTE.brownLight;
+      roundedRectPath(ctx, handleX - 4, topLeftY + height * 0.56, 8, 14, 3);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    /**
+     * Animated furnace fire, glowing coals, arch rim glow, and bloom.
+     */
+    renderFurnaceFire(ctx, layout, time, flicker) {
+      const { mouthCenterX, mouthBottomY, mouthWidth, mouthHeight } = layout.furnace;
+      const archRadius = mouthWidth * 0.5;
+      const archTopY = mouthBottomY - mouthHeight;
+      const springY = archTopY + archRadius * 0.85;
+
+      ctx.save();
+
+      // Clip to firebox arch opening.
       ctx.save();
       ctx.beginPath();
       ctx.arc(mouthCenterX, springY, archRadius, Math.PI, 0);
@@ -485,13 +1136,13 @@
         4,
         mouthCenterX,
         mouthBottomY - mouthHeight * 0.35,
-        mouthHeight * 1.1
+        mouthHeight * 1.15
       );
       fireBg.addColorStop(0, PALETTE.cinderCore);
       fireBg.addColorStop(0.32, PALETTE.amberGlow);
       fireBg.addColorStop(0.62, PALETTE.orangeMid);
       fireBg.addColorStop(0.88, PALETTE.orangeDeep);
-      fireBg.addColorStop(1, '#2a0c04');
+      fireBg.addColorStop(1, '#260a04');
       ctx.fillStyle = fireBg;
       ctx.fillRect(
         mouthCenterX - archRadius - 2,
@@ -500,14 +1151,17 @@
         mouthHeight + 10
       );
 
-      // Animated layered flame tongues inside the furnace.
+      // Animated layered flame tongues.
       const flameCount = 5;
       for (let i = 0; i < flameCount; i += 1) {
         const ratio = i / (flameCount - 1) - 0.5;
         const baseX = mouthCenterX + ratio * mouthWidth * 0.58;
         const sway = Math.sin(time * (4.2 + i * 0.7) + i * 1.4) * 5;
         const tongueH =
-          mouthHeight * (0.58 - Math.abs(ratio) * 0.25) * (0.9 + Math.sin(time * 7 + i) * 0.1);
+          mouthHeight *
+          (0.6 - Math.abs(ratio) * 0.24) *
+          (0.9 + Math.sin(time * 7 + i) * 0.1) *
+          flicker;
         const tongueW = mouthWidth * 0.19;
 
         ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 224, 150, 0.85)' : 'rgba(255, 145, 52, 0.85)';
@@ -529,7 +1183,7 @@
         ctx.fill();
       }
 
-      // Glowing coal bed along the bottom of the hearth.
+      // Glowing coal bed along hearth floor.
       for (let c = -4; c <= 4; c += 1) {
         const cx = mouthCenterX + c * (mouthWidth * 0.1);
         const cy = mouthBottomY - 3 - (Math.abs(c) % 2) * 3;
@@ -541,28 +1195,17 @@
 
       ctx.restore();
 
-      // Arch rim glow & hearth sill ledge.
-      ctx.strokeStyle = `rgba(255, 148, 56, ${(0.65 * flicker).toFixed(3)})`;
+      // Arch rim glow & hearth sill highlight.
+      ctx.strokeStyle = `rgba(255, 148, 56, ${(0.68 * flicker).toFixed(3)})`;
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(mouthCenterX, springY, archRadius, Math.PI, 0);
       ctx.stroke();
 
-      ctx.fillStyle = PALETTE.charcoalLight;
-      roundedRectPath(
-        ctx,
-        mouthCenterX - archRadius - 16,
-        mouthBottomY - 2,
-        mouthWidth + 32,
-        10,
-        3
-      );
-      ctx.fill();
       ctx.fillStyle = `rgba(255, 165, 80, ${(0.45 * flicker).toFixed(3)})`;
       ctx.fillRect(mouthCenterX - archRadius - 8, mouthBottomY - 2, mouthWidth + 16, 2);
 
-      // Soft outer bloom around furnace mouth.
-      ctx.save();
+      // Soft radial bloom around the firebox mouth.
       ctx.globalCompositeOperation = 'lighter';
       const mouthBloom = ctx.createRadialGradient(
         mouthCenterX,
@@ -584,114 +1227,50 @@
         Math.PI * 2
       );
       ctx.fill();
-      ctx.restore();
 
       ctx.restore();
     }
 
-    renderEquipment(ctx, layout, time, flicker) {
+    /**
+     * Layer 4A: Foreground workshop equipment framing the central puzzle area.
+     */
+    renderForegroundEquipment(ctx, layout, time, flicker) {
       const { width, height, compact, pillarW, topBeamH, floorY, puzzle } = layout;
 
       const leftSpace = puzzle.x - pillarW;
       const rightSpace = width - pillarW - (puzzle.x + puzzle.width);
       const scale = compact ? clamp(width / 620, 0.58, 0.82) : clamp(width / 1280, 0.78, 1.15);
 
-      // Wall-mounted tool rack (upper-left wall) when horizontal room allows.
-      if (!compact || leftSpace > 44) {
-        const rackX = pillarW + Math.max(18, leftSpace * 0.16);
-        const rackY = topBeamH + height * 0.16;
-        this.drawToolRack(ctx, rackX, rackY, scale * 0.92);
-      }
-
-      // Anvil on oak stump + coal bucket (left side).
+      // Anvil on oak stump + coal bucket (left foreground).
       const anvilX = compact
         ? pillarW + Math.max(46, width * 0.14)
         : pillarW + leftSpace * 0.48;
-      const anvilGroundY = compact ? floorY + 24 : floorY + 18;
+      const anvilGroundY = compact ? floorY + 28 : floorY + 24;
       this.drawAnvilAndStump(ctx, anvilX, anvilGroundY, scale, flicker);
 
       if (!compact && leftSpace > 140) {
-        this.drawCoalBucket(ctx, anvilX + 92 * scale, floorY + 12, scale * 0.9, flicker);
+        this.drawCoalBucket(ctx, anvilX + 94 * scale, floorY + 16, scale * 0.9, flicker);
       }
 
-      // Quench barrel (right side).
+      // Quench barrel (right foreground).
       const barrelX = compact
         ? width - pillarW - Math.max(44, width * 0.14)
-        : puzzle.x + puzzle.width + rightSpace * 0.54;
-      const barrelGroundY = compact ? floorY + 24 : floorY + 18;
+        : puzzle.x + puzzle.width + rightSpace * 0.56;
+      const barrelGroundY = compact ? floorY + 28 : floorY + 24;
       this.drawQuenchBarrel(ctx, barrelX, barrelGroundY, scale, time, flicker);
 
       // Ingot & copper gear shelf (mid-right wall).
       if (!compact && rightSpace > 110) {
-        const shelfX = puzzle.x + puzzle.width + rightSpace * 0.46;
-        const shelfY = topBeamH + height * 0.25;
+        const shelfX = puzzle.x + puzzle.width + rightSpace * 0.48;
+        const shelfY = topBeamH + height * 0.38;
         this.drawIngotShelf(ctx, shelfX, shelfY, scale * 0.95);
       }
 
-      // Hanging copper lantern from the top beam (upper-right).
+      // Swaying hanging copper lantern (upper-right).
       const lanternX = compact
-        ? width - pillarW - 44
-        : puzzle.x + puzzle.width + rightSpace * 0.36;
+        ? width - pillarW - 42
+        : puzzle.x + puzzle.width + rightSpace * 0.78;
       this.drawHangingLantern(ctx, lanternX, topBeamH, scale, time, flicker);
-    }
-
-    drawToolRack(ctx, x, y, scale) {
-      ctx.save();
-      ctx.translate(x, y);
-      ctx.scale(scale, scale);
-
-      const rackW = 112;
-      const rackH = 14;
-
-      // Dark brown wooden mounting bar.
-      ctx.fillStyle = PALETTE.brownDark;
-      roundedRectPath(ctx, 0, 0, rackW, rackH, 3);
-      ctx.fill();
-      ctx.strokeStyle = PALETTE.brownHighlight;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      drawRivet(ctx, 10, 7, 2.2);
-      drawRivet(ctx, rackW - 10, 7, 2.2);
-
-      // Tool 1: Blacksmith Hammer.
-      ctx.fillStyle = PALETTE.brownLight;
-      ctx.fillRect(22, 6, 6, 64);
-      ctx.fillStyle = PALETTE.charcoalLight;
-      roundedRectPath(ctx, 11, 2, 28, 12, 3);
-      ctx.fill();
-      ctx.fillStyle = PALETTE.copperLight;
-      ctx.fillRect(12, 3, 26, 2);
-
-      // Tool 2: Long Forging Tongs.
-      ctx.strokeStyle = PALETTE.charcoalRim;
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(54, 8);
-      ctx.lineTo(59, 32);
-      ctx.lineTo(54, 72);
-      ctx.moveTo(64, 8);
-      ctx.lineTo(59, 32);
-      ctx.lineTo(64, 72);
-      ctx.stroke();
-      drawRivet(ctx, 59, 32, 2.4, PALETTE.copperMid);
-
-      // Tool 3: Metal Rasp / File.
-      ctx.fillStyle = PALETTE.copperDark;
-      roundedRectPath(ctx, 85, 6, 7, 18, 2);
-      ctx.fill();
-      ctx.fillStyle = PALETTE.charcoalLight;
-      ctx.fillRect(86, 24, 5, 42);
-      ctx.strokeStyle = PALETTE.charcoalRim;
-      ctx.lineWidth = 1;
-      for (let fy = 28; fy < 62; fy += 5) {
-        ctx.beginPath();
-        ctx.moveTo(86, fy);
-        ctx.lineTo(91, fy + 2);
-        ctx.stroke();
-      }
-
-      ctx.restore();
     }
 
     drawAnvilAndStump(ctx, centerX, groundY, scale, flicker) {
@@ -699,13 +1278,11 @@
       ctx.translate(centerX, groundY);
       ctx.scale(scale, scale);
 
-      // Ground shadow.
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
       ctx.beginPath();
       ctx.ellipse(0, 2, 54, 11, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Oak stump base.
       const stumpGrad = ctx.createLinearGradient(-34, 0, 34, 0);
       stumpGrad.addColorStop(0, PALETTE.brownDeep);
       stumpGrad.addColorStop(0.45, PALETTE.brownMid);
@@ -719,7 +1296,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // Wood grain lines & copper binding hoop.
       ctx.strokeStyle = 'rgba(12, 10, 11, 0.45)';
       ctx.lineWidth = 1.2;
       for (let gx = -20; gx <= 20; gx += 10) {
@@ -736,7 +1312,6 @@
       drawRivet(ctx, -20, -40.5, 1.8);
       drawRivet(ctx, 20, -40.5, 1.8);
 
-      // Heavy charcoal-iron anvil on top of the stump.
       const anvilGrad = ctx.createLinearGradient(0, -104, 0, -54);
       anvilGrad.addColorStop(0, PALETTE.charcoalRim);
       anvilGrad.addColorStop(0.4, PALETTE.charcoalMid);
@@ -744,15 +1319,12 @@
       ctx.fillStyle = anvilGrad;
 
       ctx.beginPath();
-      // Base feet
       ctx.moveTo(-30, -54);
       ctx.lineTo(30, -54);
       ctx.lineTo(24, -66);
       ctx.lineTo(15, -68);
-      // Narrow waist to heel
       ctx.quadraticCurveTo(14, -84, 34, -88);
       ctx.lineTo(34, -99);
-      // Flat working face to horn
       ctx.lineTo(-28, -99);
       ctx.quadraticCurveTo(-50, -98, -56, -90);
       ctx.quadraticCurveTo(-40, -84, -18, -82);
@@ -760,7 +1332,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // Warm furnace highlight along the top anvil face.
       ctx.strokeStyle = `rgba(242, 178, 124, ${(0.65 * flicker).toFixed(3)})`;
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -777,12 +1348,11 @@
       ctx.translate(centerX, groundY);
       ctx.scale(scale, scale);
 
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
       ctx.beginPath();
       ctx.ellipse(0, 1, 22, 6, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Glowing coals heaped inside rim.
       ctx.fillStyle = PALETTE.charcoalDeep;
       ctx.beginPath();
       ctx.arc(-5, -34, 8, 0, Math.PI * 2);
@@ -796,7 +1366,6 @@
       ctx.arc(6, -32, 2.2, 0, Math.PI * 2);
       ctx.fill();
 
-      // Bucket body.
       const bucketGrad = ctx.createLinearGradient(-18, 0, 18, 0);
       bucketGrad.addColorStop(0, PALETTE.charcoalDeep);
       bucketGrad.addColorStop(0.5, PALETTE.charcoalLight);
@@ -810,7 +1379,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // Copper rim band.
       ctx.fillStyle = PALETTE.copperMid;
       ctx.fillRect(-19, -34, 38, 4);
 
@@ -822,13 +1390,11 @@
       ctx.translate(centerX, groundY);
       ctx.scale(scale, scale);
 
-      // Ground shadow.
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
       ctx.beginPath();
       ctx.ellipse(0, 2, 42, 10, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Barrel curved stave body.
       const barrelGrad = ctx.createLinearGradient(-34, 0, 34, 0);
       barrelGrad.addColorStop(0, PALETTE.brownDeep);
       barrelGrad.addColorStop(0.38, PALETTE.brownLight);
@@ -845,7 +1411,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // Vertical stave seams.
       ctx.strokeStyle = 'rgba(12, 10, 11, 0.55)';
       ctx.lineWidth = 1.1;
       for (const sx of [-16, -5, 6, 17]) {
@@ -855,7 +1420,6 @@
         ctx.stroke();
       }
 
-      // Upper and lower copper barrel hoops.
       for (const bandY of [-60, -18]) {
         ctx.fillStyle = PALETTE.copperDark;
         ctx.fillRect(-33, bandY, 66, 7);
@@ -865,7 +1429,6 @@
         drawRivet(ctx, 18, bandY + 3.5, 1.7);
       }
 
-      // Top rim & dark quenching water reflecting warm furnace orange.
       ctx.fillStyle = PALETTE.brownLight;
       ctx.beginPath();
       ctx.ellipse(0, -74, 29, 8.5, 0, 0, Math.PI * 2);
@@ -894,12 +1457,10 @@
       const shelfW = 112;
       const shelfH = 11;
 
-      // Support corbels under shelf.
       ctx.fillStyle = PALETTE.brownDeep;
       ctx.fillRect(-shelfW * 0.38, shelfH, 10, 18);
       ctx.fillRect(shelfW * 0.38 - 10, shelfH, 10, 18);
 
-      // Stacked trapezoidal copper ingots on top of the shelf.
       const ingots = [
         { x: -38, y: 0 },
         { x: -8, y: 0 },
@@ -919,11 +1480,9 @@
         ctx.fillRect(ingot.x - 9, ingot.y - 11, 18, 2.5);
       }
 
-      // Small decorative copper gear cog leaning on right side of shelf.
       const cogX = 30;
       const cogY = -14;
       ctx.fillStyle = PALETTE.copperMid;
-      ctx.beginPath();
       for (let i = 0; i < 8; i += 1) {
         const angle = (i / 8) * Math.PI * 2;
         const rx = cogX + Math.cos(angle) * 14;
@@ -938,7 +1497,6 @@
       ctx.arc(cogX, cogY, 4.5, 0, Math.PI * 2);
       ctx.fill();
 
-      // Main wooden shelf plank.
       ctx.fillStyle = PALETTE.brownMid;
       roundedRectPath(ctx, -shelfW * 0.5, 0, shelfW, shelfH, 3);
       ctx.fill();
@@ -956,7 +1514,6 @@
       const swayAngle = Math.sin(time * 1.4) * 0.03;
       ctx.rotate(swayAngle);
 
-      // Suspension chain.
       ctx.strokeStyle = PALETTE.charcoalRim;
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -964,7 +1521,6 @@
       ctx.lineTo(0, 42);
       ctx.stroke();
 
-      // Warm radial lantern aura.
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
       const glow = ctx.createRadialGradient(0, 64, 3, 0, 64, 62);
@@ -976,7 +1532,6 @@
       ctx.fill();
       ctx.restore();
 
-      // Lantern copper cap.
       ctx.fillStyle = PALETTE.copperMid;
       ctx.beginPath();
       ctx.moveTo(-14, 48);
@@ -986,7 +1541,6 @@
       ctx.closePath();
       ctx.fill();
 
-      // Glowing amber core.
       ctx.fillStyle = PALETTE.amberGlow;
       ctx.fillRect(-8, 48, 16, 24);
       ctx.fillStyle = PALETTE.cinderCore;
@@ -994,7 +1548,6 @@
       ctx.arc(0, 61, 4.5, 0, Math.PI * 2);
       ctx.fill();
 
-      // Copper cage bars & bottom cup.
       ctx.strokeStyle = PALETTE.copperDeep;
       ctx.lineWidth = 2;
       ctx.strokeRect(-9, 48, 18, 24);
@@ -1010,13 +1563,16 @@
       ctx.restore();
     }
 
+    /**
+     * Layer 4B: Large central puzzle area frame (purely visual—no gameplay mechanics).
+     */
     renderPuzzleArea(ctx, layout, flicker) {
       const { x, y, width, height, centerX, centerY } = layout.puzzle;
 
       ctx.save();
 
-      // Deep drop shadow anchoring the central puzzle table in the workshop.
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
+      // Deep drop shadow anchoring the puzzle table.
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
       roundedRectPath(ctx, x - 10, y + 12, width + 20, height + 14, 22);
       ctx.fill();
 
@@ -1030,7 +1586,7 @@
       roundedRectPath(ctx, x, y, width, height, 18);
       ctx.fill();
 
-      // Warm furnace rim highlight on top edge of puzzle frame.
+      // Warm furnace rim highlight along frame edge.
       ctx.strokeStyle = `rgba(255, 162, 86, ${(0.55 * flicker).toFixed(3)})`;
       ctx.lineWidth = 2;
       roundedRectPath(ctx, x + 1, y + 1, width - 2, height - 2, 17);
@@ -1058,7 +1614,7 @@
       );
       ctx.fill();
 
-      // Recessed charcoal puzzle board surface (purely visual placeholder).
+      // Recessed charcoal slate puzzle board surface.
       const innerPad = bezelPad + clamp(width * 0.018, 5, 9);
       const boardX = x + innerPad;
       const boardY = y + innerPad;
@@ -1080,13 +1636,12 @@
       roundedRectPath(ctx, boardX, boardY, boardW, boardH, 9);
       ctx.fill();
 
-      // Subtle inner inset shadow.
       ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)';
       ctx.lineWidth = 3;
       roundedRectPath(ctx, boardX + 1.5, boardY + 1.5, boardW - 3, boardH - 3, 8);
       ctx.stroke();
 
-      // Faint engraved slate grid & central aperture motif inside puzzle area.
+      // Faint engraved grid and concentric aperture motif.
       ctx.save();
       roundedRectPath(ctx, boardX, boardY, boardW, boardH, 9);
       ctx.clip();
@@ -1111,7 +1666,6 @@
         ctx.stroke();
       }
 
-      // Subtle central etched aperture rings.
       const motifRadius = Math.min(boardW, boardH) * 0.28;
       ctx.strokeStyle = 'rgba(223, 139, 83, 0.16)';
       ctx.lineWidth = 1.5;
@@ -1126,7 +1680,7 @@
 
       ctx.restore();
 
-      // Ornate riveted copper corner plates on the outer frame.
+      // Riveted copper corner plates.
       const cornerSize = clamp(width * 0.06, 20, 34);
       const corners = [
         { cx: x + 4, cy: y + 4, sx: 1, sy: 1 },
@@ -1140,7 +1694,10 @@
         ctx.beginPath();
         ctx.moveTo(corner.cx, corner.cy);
         ctx.lineTo(corner.cx + cornerSize * corner.sx, corner.cy);
-        ctx.lineTo(corner.cx + cornerSize * 0.42 * corner.sx, corner.cy + cornerSize * 0.42 * corner.sy);
+        ctx.lineTo(
+          corner.cx + cornerSize * 0.42 * corner.sx,
+          corner.cy + cornerSize * 0.42 * corner.sy
+        );
         ctx.lineTo(corner.cx, corner.cy + cornerSize * corner.sy);
         ctx.closePath();
         ctx.fill();
@@ -1195,7 +1752,7 @@
         Math.max(width, height) * 0.78
       );
       vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
-      vignette.addColorStop(1, 'rgba(6, 4, 5, 0.52)');
+      vignette.addColorStop(1, 'rgba(6, 4, 5, 0.54)');
       ctx.fillStyle = vignette;
       ctx.fillRect(0, 0, width, height);
     }
@@ -1332,7 +1889,7 @@
     }
 
     render() {
-      const { width, height } = this.viewport;
+      const { width, height, dpr } = this.viewport;
       const ctx = this.ctx;
 
       if (this.state !== GameState.READY) {
@@ -1341,7 +1898,7 @@
         return;
       }
 
-      this.workshopRenderer.render(ctx, width, height, this.elapsedSeconds);
+      this.workshopRenderer.render(ctx, width, height, dpr, this.elapsedSeconds);
     }
 
     wait(ms) {
