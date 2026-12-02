@@ -14,6 +14,10 @@
       tabindex="-1"
     ></canvas>
 
+    <button id="pause-button" class="pause-button" type="button" aria-label="Pause game" hidden>
+      <span aria-hidden="true"></span>
+    </button>
+
     <div
       id="loading-screen"
       class="loading-screen"
@@ -102,6 +106,36 @@
         <button class="menu-button panel-close" type="button" data-close-panel>
           <span>Back to Menu</span>
         </button>
+      </div>
+    </section>
+
+    <section id="pause-panel" class="info-panel" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
+      <div class="info-card">
+        <p class="menu-eyebrow">The forge is held</p>
+        <h2 id="pause-title">Paused</h2>
+        <nav class="menu-actions" aria-label="Pause menu">
+          <button id="resume-button" class="menu-button menu-button-primary" type="button">
+            <span>Resume</span>
+          </button>
+          <button id="pause-menu-button" class="menu-button" type="button">
+            <span>Main Menu</span>
+          </button>
+        </nav>
+      </div>
+    </section>
+
+    <section id="outcome-panel" class="info-panel" role="dialog" aria-modal="true" aria-labelledby="outcome-title" hidden>
+      <div class="info-card">
+        <p id="outcome-eyebrow" class="menu-eyebrow">Forge result</p>
+        <h2 id="outcome-title">Level Complete</h2>
+        <nav class="menu-actions" aria-label="Outcome menu">
+          <button id="retry-button" class="menu-button menu-button-primary" type="button">
+            <span>Play Again</span>
+          </button>
+          <button id="outcome-menu-button" class="menu-button" type="button">
+            <span>Main Menu</span>
+          </button>
+        </nav>
       </div>
     </section>
   </main>

@@ -413,6 +413,43 @@ body {
   margin-top: 0.65rem;
 }
 
+.pause-button {
+  position: absolute;
+  top: clamp(0.75rem, 2vw, 1.25rem);
+  right: clamp(0.75rem, 2vw, 1.25rem);
+  z-index: 7;
+  width: 2.75rem;
+  height: 2.75rem;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(223, 139, 83, 0.5);
+  border-radius: 50%;
+  background: rgba(12, 9, 10, 0.88);
+  color: var(--text-primary);
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.pause-button[hidden] {
+  display: none;
+}
+
+.pause-button span {
+  width: 0.7rem;
+  height: 1rem;
+  border-left: 3px solid currentColor;
+  border-right: 3px solid currentColor;
+}
+
+.pause-button:hover,
+.pause-button:focus-visible {
+  transform: scale(1.06);
+  border-color: var(--accent-ember);
+  box-shadow: 0 0 18px rgba(255, 106, 26, 0.24);
+  outline: none;
+}
+
 body.reduced-motion *,
 body.reduced-motion *::before,
 body.reduced-motion *::after {

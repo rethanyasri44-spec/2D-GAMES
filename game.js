@@ -7,7 +7,10 @@
   const GameState = Object.freeze({
     LOADING: 'loading',
     MENU: 'menu',
-    READY: 'ready',
+    PLAYING: 'playing',
+    PAUSED: 'paused',
+    LEVEL_COMPLETE: 'level_complete',
+    GAME_OVER: 'game_over',
   });
 
   /**
@@ -1781,9 +1784,16 @@
       this.mainMenu = document.getElementById('main-menu');
       this.howPanel = document.getElementById('how-panel');
       this.settingsPanel = document.getElementById('settings-panel');
+      this.pausePanel = document.getElementById('pause-panel');
+      this.outcomePanel = document.getElementById('outcome-panel');
+      this.pauseButton = document.getElementById('pause-button');
       this.playButton = document.getElementById('play-button');
       this.howButton = document.getElementById('how-button');
       this.settingsButton = document.getElementById('settings-button');
+      this.resumeButton = document.getElementById('resume-button');
+      this.pauseMenuButton = document.getElementById('pause-menu-button');
+      this.retryButton = document.getElementById('retry-button');
+      this.outcomeMenuButton = document.getElementById('outcome-menu-button');
       this.particlesToggle = document.getElementById('particles-toggle');
       this.motionToggle = document.getElementById('motion-toggle');
       this.fullscreenButton = document.getElementById('fullscreen-button');
@@ -1821,12 +1831,41 @@
       window.addEventListener('resize', this.handleResize);
       window.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') {
-          this.closeOpenPanel();
+          if (this.closeOpenPanel()) {
+            return;
+          }
+          if (this.state === GameState.PLAYING) {
+            this.pauseGame();
+          } else if (this.state === GameState.PAUSED) {
+            this.resumeGame();
+          }
+        }
+        if (event.key.toLowerCase() === 'p') {
+          if (this.state === GameState.PLAYING) {
+            this.pauseGame();
+          } else if (this.state === GameState.PAUSED) {
+            this.resumeGame();
+          }
         }
       });
 
       if (this.playButton) {
         this.playButton.addEventListener('click', () => this.startGame());
+      }
+      if (this.resumeButton) {
+        this.resumeButton.addEventListener('click', () => this.resumeGame());
+      }
+      if (this.pauseButton) {
+        this.pauseButton.addEventListener('click', () => this.pauseGame());
+      }
+      if (this.pauseMenuButton) {
+        this.pauseMenuButton.addEventListener('click', () => this.returnToMenu());
+      }
+      if (this.retryButton) {
+        this.retryButton.addEventListener('click', () => this.startGame());
+      }
+      if (this.outcomeMenuButton) {
+        this.outcomeMenuButton.addEventListener('click', () => this.returnToMenu());
       }
       if (this.howButton) {
         this.howButton.addEventListener('click', () => this.openPanel(this.howPanel));
@@ -1911,16 +1950,150 @@
     }
 
     startGame() {
+      this.transitionTo(GameState.PLAYING);
+    }
+
+    pauseGame() {
+      this.transitionTo(GameState.PAUSED);
+    }
+
+    resumeGame() {
+      this.transitionTo(GameState.PLAYING);
+    }
+
+    completeLevel() {
+      this.transitionTo(GameState.LEVEL_COMPLETE);
+    }
+
+    gameOver() {
+      this.transitionTo(GameState.GAME_OVER);
+    }
+
+    returnToMenu() {
+      this.transitionTo(GameState.MENU);
+    }
+
+    transitionTo(nextState) {
+      if (!Object.values(GameState).includes(nextState)) {
+        console.warn(`Invalid game state: ${nextState}`);
+        return false;
+      }
+
+      const previousState = this.state;
+      if (previousState === nextState) {
+        return true;
+      }
+
+      this.state = nextState;
+      this.canvas.dataset.gameState = nextState;
       this.closeOpenPanel();
-      this.state = GameState.READY;
-      this.canvas.dataset.gameState = 'ready';
+      this.closeStatePanels();
+
+      switch (nextState) {
+        case GameState.MENU:
+          this.showMenu();
+          break;
+        case GameState.PLAYING:
+          this.hideMenu();
+          this.closeOutcomePanel();
+          this.closePausePanel();
+          if (previousState === GameState.MENU || previousState === GameState.LOADING) {
+            this.elapsedSeconds = 0;
+          }
+          this.canvas.focus({ preventScroll: true });
+          break;
+        case GameState.PAUSED:
+          if (this.pauseButton) {
+            this.pauseButton.hidden = true;
+          }
+          this.openPanel(this.pausePanel);
+          break;
+        case GameState.LEVEL_COMPLETE:
+          if (this.pauseButton) {
+            this.pauseButton.hidden = true;
+          }
+          this.openOutcome(GameState.LEVEL_COMPLETE);
+          break;
+        case GameState.GAME_OVER:
+          if (this.pauseButton) {
+            this.pauseButton.hidden = true;
+          }
+          this.openOutcome(GameState.GAME_OVER);
+          break;
+        default:
+          break;
+      }
+
+      window.dispatchEvent(
+        new CustomEvent('cinder-state-change', {
+          detail: { previousState, state: nextState },
+        })
+      );
+      return true;
+    }
+
+    showMenu() {
+      this.closePausePanel();
+      this.closeOutcomePanel();
+      if (this.pauseButton) {
+        this.pauseButton.hidden = true;
+      }
+      if (this.mainMenu) {
+        this.mainMenu.classList.add('is-active');
+        this.mainMenu.removeAttribute('aria-hidden');
+      }
+    }
+
+    hideMenu() {
+      if (this.pauseButton) {
+        this.pauseButton.hidden = false;
+      }
       if (this.mainMenu) {
         this.mainMenu.classList.remove('is-active');
         this.mainMenu.setAttribute('aria-hidden', 'true');
       }
-      if (this.canvas) {
-        this.canvas.focus({ preventScroll: true });
+    }
+
+    closeStatePanels() {
+      this.closePausePanel();
+      this.closeOutcomePanel();
+    }
+
+    closePausePanel() {
+      this.closePanel(this.pausePanel);
+    }
+
+    closeOutcomePanel() {
+      this.closePanel(this.outcomePanel);
+    }
+
+    openOutcome(outcome) {
+      const title = document.getElementById('outcome-title');
+      const eyebrow = document.getElementById('outcome-eyebrow');
+      const retryLabel = this.retryButton ? this.retryButton.querySelector('span') : null;
+      if (title) {
+        title.textContent = outcome === GameState.LEVEL_COMPLETE ? 'Level Complete' : 'Game Over';
       }
+      if (eyebrow) {
+        eyebrow.textContent =
+          outcome === GameState.LEVEL_COMPLETE ? 'The aperture is open' : 'The forge has faded';
+      }
+      if (retryLabel) {
+        retryLabel.textContent = outcome === GameState.LEVEL_COMPLETE ? 'Next Level' : 'Try Again';
+      }
+      this.openPanel(this.outcomePanel);
+    }
+
+    closePanel(panel) {
+      if (!panel) {
+        return;
+      }
+      panel.classList.remove('is-open');
+      window.setTimeout(() => {
+        if (!panel.classList.contains('is-open')) {
+          panel.hidden = true;
+        }
+      }, 260);
     }
 
     openPanel(panel) {
@@ -1933,9 +2106,13 @@
     }
 
     closeOpenPanel(excludePanel = null) {
+      let closedPanel = false;
       for (const panel of [this.howPanel, this.settingsPanel]) {
         if (!panel || panel === excludePanel) {
           continue;
+        }
+        if (panel.classList.contains('is-open')) {
+          closedPanel = true;
         }
         panel.classList.remove('is-open');
         window.setTimeout(() => {
@@ -1944,6 +2121,7 @@
           }
         }, 260);
       }
+      return closedPanel;
     }
 
     async toggleFullscreen() {
@@ -1969,14 +2147,10 @@
     }
 
     finishLoading() {
-      this.state = GameState.MENU;
-      this.canvas.dataset.gameState = 'menu';
+      this.state = GameState.LOADING;
+      this.transitionTo(GameState.MENU);
       if (this.loadingScreen) {
         this.loadingScreen.classList.add('is-hidden');
-      }
-      if (this.mainMenu) {
-        this.mainMenu.classList.add('is-active');
-        this.mainMenu.removeAttribute('aria-hidden');
       }
     }
 
@@ -1999,6 +2173,9 @@
     }
 
     update(deltaSeconds) {
+      if (this.state === GameState.PAUSED) {
+        return;
+      }
       this.elapsedSeconds += deltaSeconds;
       this.workshopRenderer.update(deltaSeconds);
     }
@@ -2007,12 +2184,10 @@
       const { width, height, dpr } = this.viewport;
       const ctx = this.ctx;
 
-      if (this.state !== GameState.READY) {
-        if (this.state === GameState.LOADING) {
-          ctx.fillStyle = PALETTE.charcoalDeep;
-          ctx.fillRect(0, 0, width, height);
-          return;
-        }
+      if (this.state === GameState.LOADING) {
+        ctx.fillStyle = PALETTE.charcoalDeep;
+        ctx.fillRect(0, 0, width, height);
+        return;
       }
 
       this.workshopRenderer.render(ctx, width, height, dpr, this.elapsedSeconds);
@@ -2025,6 +2200,7 @@
 
   window.addEventListener('DOMContentLoaded', () => {
     const app = new CinderApertureApp();
+    window.cinderAperture = app;
     app.init().catch((error) => {
       console.error('Failed to initialize Cinder Aperture:', error);
       const status = document.getElementById('loading-status');
