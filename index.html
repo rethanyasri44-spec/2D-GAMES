@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cinder Aperture</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main id="game-container">
+    <canvas id="game-canvas" aria-label="Cinder Aperture game canvas"></canvas>
+
+    <div
+      id="loading-screen"
+      class="loading-screen"
+      role="status"
+      aria-live="polite"
+      aria-label="Loading Cinder Aperture"
+    >
+      <div class="loading-emblem" aria-hidden="true">
+        <span class="loading-ring"></span>
+        <span class="loading-core"></span>
+      </div>
+
+      <h1 class="loading-title">Cinder Aperture</h1>
+
+      <div class="loading-progress" aria-hidden="true">
+        <div id="loading-bar-fill" class="loading-bar-fill"></div>
+      </div>
+
+      <p id="loading-status" class="loading-status">Initializing...</p>
+    </div>
+  </main>
+
+  <script defer src="game.js"></script>
+</body>
+</html>
