@@ -2801,14 +2801,20 @@
       this.drag = null;
     }
 
-    matches(targetDriverRotation) {
-      const targetError = this.shortestAngleDelta(
-        this.targetDriverRotation - targetDriverRotation
-      );
-      const currentError = this.shortestAngleDelta(
-        this.driverRotation - targetDriverRotation
-      );
-      return Math.abs(targetError) <= 0.005 && Math.abs(currentError) <= 0.07;
+    matches(targetRingPositions) {
+      if (!Array.isArray(targetRingPositions) || targetRingPositions.length !== this.rings.length) {
+        return false;
+      }
+
+      return this.rings.every((ring, index) => {
+        const targetError = this.shortestAngleDelta(
+          this.targetDriverRotation * ring.ratio - targetRingPositions[index]
+        );
+        const currentError = this.shortestAngleDelta(
+          this.driverRotation * ring.ratio - targetRingPositions[index]
+        );
+        return Math.abs(targetError) <= 0.005 && Math.abs(currentError) <= 0.07;
+      });
     }
 
     drawMarker(ctx, centerX, centerY, radius, angle, size, color, diamond) {
@@ -2865,13 +2871,13 @@
       ctx.restore();
     }
 
-    render(ctx, shutter, targetDriverRotation) {
+    render(ctx, shutter, targetRingPositions) {
       if (shutter.radius <= 0) {
         return;
       }
 
       const { centerX, centerY, radius } = shutter;
-      const targetAngles = this.rings.map((ring) => ring.ratio * targetDriverRotation);
+      const targetAngles = targetRingPositions;
       const linkAngle = 0;
       const linkPositions = [];
 
@@ -3128,27 +3134,37 @@
   class ShadowPuzzle {
     constructor() {
       this.levels = [
-        { name: 'Cinder Bloom', opening: 0.4, rotation: 0, shapeDepth: 0, ringRotation: Math.PI / 9 },
         {
-          name: 'Ember Star',
-          opening: 0.56,
-          rotation: Math.PI / 12,
-          shapeDepth: 0.5,
-          ringRotation: -2 * Math.PI / 9,
+          targetSilhouette: 'Cinder Bloom',
+          apertureConfiguration: { opening: 0.4, rotation: 0, shapeDepth: 0 },
+          ringPositions: [Math.PI / 9, -Math.PI / 12, Math.PI / 15],
         },
         {
-          name: 'Anvil Burst',
-          opening: 0.72,
-          rotation: Math.PI / 6,
-          shapeDepth: 1,
-          ringRotation: Math.PI / 3,
+          targetSilhouette: 'Ember Star',
+          apertureConfiguration: {
+            opening: 0.56,
+            rotation: Math.PI / 12,
+            shapeDepth: 0.5,
+          },
+          ringPositions: [-2 * Math.PI / 9, Math.PI / 6, -2 * Math.PI / 15],
         },
         {
-          name: 'Ashen Crown',
-          opening: 0.32,
-          rotation: Math.PI / 12,
-          shapeDepth: 0.75,
-          ringRotation: -Math.PI / 3,
+          targetSilhouette: 'Anvil Burst',
+          apertureConfiguration: {
+            opening: 0.72,
+            rotation: Math.PI / 6,
+            shapeDepth: 1,
+          },
+          ringPositions: [Math.PI / 3, -Math.PI / 4, Math.PI / 5],
+        },
+        {
+          targetSilhouette: 'Ashen Crown',
+          apertureConfiguration: {
+            opening: 0.32,
+            rotation: Math.PI / 12,
+            shapeDepth: 0.75,
+          },
+          ringPositions: [-Math.PI / 3, Math.PI / 4, -Math.PI / 5],
         },
       ];
       this.reset();
@@ -3159,6 +3175,8 @@
       this.status = 'ready';
       this.feedbackTime = 0;
       this.successTime = 0;
+      this.lastEvaluation = null;
+      this.feedbackMessage = 'Match the target silhouette and align every ring.';
     }
 
     get target() {
@@ -3171,20 +3189,31 @@
       );
     }
 
-    matches(iris, puzzleRings) {
+    evaluate(iris, puzzleRings) {
       const target = this.target;
+      const aperture = target.apertureConfiguration;
       const period = (Math.PI * 2) / iris.bladeCount;
       const rotationTolerance = 0.07;
+      const conditions = {
+        openingSetting: Math.abs(iris.targetOpening - aperture.opening) <= 0.005,
+        openingSettled: Math.abs(iris.opening - aperture.opening) <= 0.06,
+        shapeSetting: Math.abs(iris.targetShapeDepth - aperture.shapeDepth) <= 0.005,
+        shapeSettled: Math.abs(iris.shapeDepth - aperture.shapeDepth) <= 0.1,
+        rotationSetting:
+          this.angleError(iris.targetRotation, aperture.rotation, period) <= 0.005,
+        rotationSettled:
+          this.angleError(iris.rotation, aperture.rotation, period) <= rotationTolerance,
+        ringPositions: puzzleRings.matches(target.ringPositions),
+      };
 
-      return (
-        Math.abs(iris.targetOpening - target.opening) <= 0.005 &&
-        Math.abs(iris.opening - target.opening) <= 0.06 &&
-        Math.abs(iris.targetShapeDepth - target.shapeDepth) <= 0.005 &&
-        Math.abs(iris.shapeDepth - target.shapeDepth) <= 0.1 &&
-        this.angleError(iris.targetRotation, target.rotation, period) <= 0.005 &&
-        this.angleError(iris.rotation, target.rotation, period) <= rotationTolerance &&
-        puzzleRings.matches(target.ringRotation)
-      );
+      return {
+        conditions,
+        complete: Object.values(conditions).every(Boolean),
+      };
+    }
+
+    matches(iris, puzzleRings) {
+      return this.evaluate(iris, puzzleRings).complete;
     }
 
     submit(iris, puzzleRings) {
@@ -3192,15 +3221,32 @@
         return false;
       }
 
-      if (this.matches(iris, puzzleRings)) {
+      this.lastEvaluation = this.evaluate(iris, puzzleRings);
+      if (this.lastEvaluation.complete) {
         this.status = 'success';
         this.successTime = 0;
         this.feedbackTime = 0;
+        this.feedbackMessage = 'Objective complete! The forge seal is opening.';
         return true;
       }
 
       this.status = 'incorrect';
       this.feedbackTime = 1.1;
+      const conditions = this.lastEvaluation.conditions;
+      const apertureMatched =
+        conditions.openingSetting &&
+        conditions.openingSettled &&
+        conditions.shapeSetting &&
+        conditions.shapeSettled &&
+        conditions.rotationSetting &&
+        conditions.rotationSettled;
+      if (apertureMatched) {
+        this.feedbackMessage = 'Aperture aligned. Align every puzzle ring.';
+      } else if (conditions.ringPositions) {
+        this.feedbackMessage = 'Rings aligned. Match the target aperture.';
+      } else {
+        this.feedbackMessage = 'Align the aperture and every puzzle ring.';
+      }
       return false;
     }
 
@@ -3209,6 +3255,7 @@
         this.feedbackTime -= deltaSeconds;
         if (this.feedbackTime <= 0) {
           this.status = 'ready';
+          this.feedbackMessage = 'Match the target silhouette and align every ring.';
         }
       } else if (this.status === 'success') {
         this.successTime += deltaSeconds;
@@ -3219,13 +3266,17 @@
           }
           this.levelIndex += 1;
           this.status = 'ready';
+          this.lastEvaluation = null;
+          this.feedbackMessage = 'Match the target silhouette and align every ring.';
           iris.isSelected = false;
           return 'next';
         }
       }
       return null;
     }
+  }
 
+  class ShadowPuzzleRenderer {
     getCheckButton(iris) {
       const width = iris.radius * 1.42;
       const height = Math.max(19, iris.radius * 0.34);
@@ -3247,24 +3298,25 @@
       );
     }
 
-    render(ctx, iris, time) {
+    render(ctx, iris, time, puzzle) {
       if (iris.radius <= 0) {
         return;
       }
 
-      const target = this.target;
+      const target = puzzle.target;
+      const silhouette = target.apertureConfiguration;
       const targetRadius = Math.max(12, iris.radius * 0.29);
       const targetY = iris.centerY - iris.radius * 1.58;
-      const targetShapeRadius = targetRadius * (0.28 + target.opening * 0.58);
+      const targetShapeRadius = targetRadius * (0.28 + silhouette.opening * 0.58);
 
       ctx.save();
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font = `700 ${clamp(iris.radius * 0.105, 7, 10)}px system-ui, sans-serif`;
-      ctx.fillStyle = this.status === 'incorrect' ? '#ff7950' : PALETTE.amberGlow;
+      ctx.fillStyle = puzzle.status === 'incorrect' ? '#ff7950' : PALETTE.amberGlow;
       ctx.fillText(
-        `TARGET ${this.levelIndex + 1}/${this.levels.length}  •  ${target.name.toUpperCase()}`,
+        `TARGET ${puzzle.levelIndex + 1}/${puzzle.levels.length}  •  ${target.targetSilhouette.toUpperCase()}`,
         iris.centerX,
         targetY - targetRadius - 8
       );
@@ -3286,7 +3338,7 @@
       ctx.fill();
 
       ctx.save();
-      ctx.shadowColor = this.status === 'incorrect' ? '#ff6138' : PALETTE.amberGlow;
+      ctx.shadowColor = puzzle.status === 'incorrect' ? '#ff6138' : PALETTE.amberGlow;
       ctx.shadowBlur = 8;
       traceSilhouettePath(
         ctx,
@@ -3294,18 +3346,18 @@
         targetY,
         targetShapeRadius,
         iris.bladeCount,
-        target.rotation,
-        target.shapeDepth
+        silhouette.rotation,
+        silhouette.shapeDepth
       );
       ctx.fillStyle = '#090809';
       ctx.fill();
-      ctx.strokeStyle = this.status === 'incorrect' ? '#ff7950' : PALETTE.amberGlow;
+      ctx.strokeStyle = puzzle.status === 'incorrect' ? '#ff7950' : PALETTE.amberGlow;
       ctx.lineWidth = 1.5;
       ctx.stroke();
       ctx.restore();
 
-      if (this.status === 'success') {
-        const progress = clamp(this.successTime / 1.8, 0, 1);
+      if (puzzle.status === 'success') {
+        const progress = clamp(puzzle.successTime / 1.8, 0, 1);
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
         ctx.globalAlpha = 1 - progress;
@@ -3328,8 +3380,8 @@
           ctx.fill();
         }
         ctx.restore();
-      } else if (this.status === 'incorrect') {
-        ctx.strokeStyle = `rgba(255, 91, 52, ${(this.feedbackTime / 1.1).toFixed(3)})`;
+      } else if (puzzle.status === 'incorrect') {
+        ctx.strokeStyle = `rgba(255, 91, 52, ${(puzzle.feedbackTime / 1.1).toFixed(3)})`;
         ctx.lineWidth = 3;
         ctx.beginPath();
         ctx.arc(iris.centerX, iris.centerY, iris.radius * 1.04, 0, Math.PI * 2);
@@ -3338,10 +3390,10 @@
 
       const button = this.getCheckButton(iris);
       const buttonGradient = ctx.createLinearGradient(button.x, button.y, button.x, button.y + button.height);
-      if (this.status === 'success') {
+      if (puzzle.status === 'success') {
         buttonGradient.addColorStop(0, '#b4772f');
         buttonGradient.addColorStop(1, '#5e361b');
-      } else if (this.status === 'incorrect') {
+      } else if (puzzle.status === 'incorrect') {
         buttonGradient.addColorStop(0, '#8e3924');
         buttonGradient.addColorStop(1, '#421a17');
       } else {
@@ -3352,20 +3404,20 @@
       roundedRectPath(ctx, button.x, button.y, button.width, button.height, button.height * 0.35);
       ctx.fill();
       ctx.strokeStyle =
-        this.status === 'success'
+        puzzle.status === 'success'
           ? PALETTE.cinderCore
-          : this.status === 'incorrect'
+          : puzzle.status === 'incorrect'
             ? '#ff7950'
             : 'rgba(223, 139, 83, 0.82)';
-      ctx.lineWidth = this.status === 'success' ? 2 : 1;
+      ctx.lineWidth = puzzle.status === 'success' ? 2 : 1;
       ctx.stroke();
 
       ctx.font = `700 ${clamp(iris.radius * 0.12, 8, 11)}px system-ui, sans-serif`;
       ctx.fillStyle = PALETTE.textWarm;
       const buttonLabel =
-        this.status === 'success'
+        puzzle.status === 'success'
           ? 'MATCHED!'
-          : this.status === 'incorrect'
+          : puzzle.status === 'incorrect'
             ? 'MISALIGNED'
             : 'CHECK SHADOW';
       ctx.fillText(buttonLabel, iris.centerX, button.y + button.height * 0.52);
@@ -3428,6 +3480,7 @@
       this.puzzleRings = new PuzzleRingSystem();
       this.apertureLight = new ApertureLightSystem();
       this.shadowPuzzle = new ShadowPuzzle();
+      this.shadowPuzzleRenderer = new ShadowPuzzleRenderer();
 
       this.handleResize = this.resizeCanvas.bind(this);
       this.loop = this.loop.bind(this);
@@ -3605,7 +3658,9 @@
           this.canvas.style.cursor = 'grabbing';
           return;
         }
-        if (this.shadowPuzzle.containsCheckButton(point.x, point.y, this.irisShutter)) {
+        if (
+          this.shadowPuzzleRenderer.containsCheckButton(point.x, point.y, this.irisShutter)
+        ) {
           this.canvas.style.cursor = this.shadowPuzzle.status === 'success' ? 'default' : 'pointer';
           return;
         }
@@ -3641,7 +3696,9 @@
         if (this.shadowPuzzle.status === 'success') {
           return;
         }
-        if (this.shadowPuzzle.containsCheckButton(point.x, point.y, this.irisShutter)) {
+        if (
+          this.shadowPuzzleRenderer.containsCheckButton(point.x, point.y, this.irisShutter)
+        ) {
           event.preventDefault();
           this.submitShadowPuzzle();
           return;
@@ -3838,13 +3895,12 @@
       }
       if (this.hudObjectiveValue) {
         const objective =
-          this.shadowPuzzle.status === 'success'
-            ? 'Pattern aligned - holding for the seal'
-            : this.shadowPuzzle.status === 'incorrect'
-              ? 'Realign the aperture and gears'
-              : this.shadowPuzzle.status === 'complete'
-                ? 'All forge patterns aligned'
-                : `Match the ${target.name} shadow`;
+          this.shadowPuzzle.status === 'success' ||
+          this.shadowPuzzle.status === 'incorrect'
+            ? this.shadowPuzzle.feedbackMessage
+            : this.shadowPuzzle.status === 'complete'
+              ? 'All forge patterns aligned'
+              : `Match the ${target.targetSilhouette} silhouette and align rings`;
         this.hudObjectiveValue.textContent = objective;
       }
       if (this.hudScoreValue) {
@@ -4239,7 +4295,11 @@
       }
       if (irisVisible) {
         this.irisShutter.draw(ctx, this.elapsedSeconds);
-        this.puzzleRings.render(ctx, this.irisShutter, this.shadowPuzzle.target.ringRotation);
+        this.puzzleRings.render(
+          ctx,
+          this.irisShutter,
+          this.shadowPuzzle.target.ringPositions
+        );
         const gearObject = this.puzzleInteraction.objects.find((object) => object.type === 'gear');
         this.shutterGearTrain.render(
           ctx,
@@ -4248,7 +4308,12 @@
         );
       }
       if (this.state === GameState.PLAYING) {
-        this.shadowPuzzle.render(ctx, this.irisShutter, this.elapsedSeconds);
+        this.shadowPuzzleRenderer.render(
+          ctx,
+          this.irisShutter,
+          this.elapsedSeconds,
+          this.shadowPuzzle
+        );
       }
     }
 
