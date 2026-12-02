@@ -446,6 +446,66 @@
   }
 
   /**
+   * Fine ash motes drifting through the warm, low-lit workshop air.
+   */
+  class DustParticleSystem {
+    constructor(count = 34) {
+      this.sprite = createSoftSprite(24, [
+        [0, 'rgba(255, 208, 150, 0.38)'],
+        [0.4, 'rgba(199, 144, 105, 0.16)'],
+        [1, 'rgba(110, 75, 58, 0)'],
+      ]);
+      this.particles = Array.from({ length: count }, () => this.createParticle());
+    }
+
+    createParticle() {
+      return {
+        x: Math.random(),
+        y: Math.random(),
+        driftX: (Math.random() - 0.5) * 0.004,
+        rise: 0.002 + Math.random() * 0.006,
+        phase: Math.random() * Math.PI * 2,
+        size: 3 + Math.random() * 5,
+        alpha: 0.16 + Math.random() * 0.22,
+      };
+    }
+
+    update(deltaSeconds) {
+      for (const particle of this.particles) {
+        particle.x += particle.driftX * deltaSeconds;
+        particle.y -= particle.rise * deltaSeconds;
+        if (particle.x < -0.02) {
+          particle.x = 1.02;
+        }
+        if (particle.x > 1.02) {
+          particle.x = -0.02;
+        }
+        if (particle.y < -0.02) {
+          particle.y = 1.02;
+          particle.x = Math.random();
+        }
+      }
+    }
+
+    render(ctx, width, height, time) {
+      ctx.save();
+      for (const particle of this.particles) {
+        const shimmer = 0.72 + Math.sin(time * 0.8 + particle.phase) * 0.28;
+        const size = particle.size * (0.9 + shimmer * 0.2);
+        ctx.globalAlpha = particle.alpha * shimmer;
+        ctx.drawImage(
+          this.sprite,
+          particle.x * width - size * 0.5,
+          particle.y * height - size * 0.5,
+          size,
+          size
+        );
+      }
+      ctx.restore();
+    }
+  }
+
+  /**
    * Small glowing embers rising from the furnace and drifting gently across
    * the upper workshop atmosphere.
    */
@@ -523,6 +583,123 @@
   }
 
   /**
+   * Short-lived gear sparks and a warm radial burst for puzzle completions.
+   * Cached sprites and a hard particle cap keep the effect inexpensive.
+   */
+  class ForgeBurstParticleSystem {
+    constructor(maxParticles = 96) {
+      this.maxParticles = maxParticles;
+      this.lastSparkTime = -Infinity;
+      this.particles = [];
+      this.sparkSprite = createSoftSprite(24, [
+        [0, 'rgba(255, 244, 194, 0.95)'],
+        [0.3, 'rgba(255, 170, 72, 0.72)'],
+        [1, 'rgba(255, 92, 24, 0)'],
+      ]);
+      this.solvedSprite = createSoftSprite(40, [
+        [0, 'rgba(255, 248, 211, 0.92)'],
+        [0.28, 'rgba(255, 192, 93, 0.62)'],
+        [1, 'rgba(255, 117, 36, 0)'],
+      ]);
+    }
+
+    emitSparks(x, y, time) {
+      if (time - this.lastSparkTime < 0.055) {
+        return;
+      }
+      this.lastSparkTime = time;
+      const count = 6 + Math.floor(Math.random() * 3);
+      for (let index = 0; index < count; index += 1) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 42 + Math.random() * 105;
+        this.addParticle({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          age: 0,
+          life: 0.3 + Math.random() * 0.3,
+          size: 5 + Math.random() * 5,
+          kind: 'spark',
+        });
+      }
+    }
+
+    emitSolved(x, y, radius) {
+      const count = 34;
+      for (let index = 0; index < count; index += 1) {
+        const angle = (index / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.18;
+        const speed = radius * (0.32 + Math.random() * 0.72);
+        this.addParticle({
+          x,
+          y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          age: 0,
+          life: 0.72 + Math.random() * 0.5,
+          size: 9 + Math.random() * 11,
+          kind: 'solved',
+        });
+      }
+    }
+
+    addParticle(particle) {
+      if (this.particles.length >= this.maxParticles) {
+        this.particles.shift();
+      }
+      this.particles.push(particle);
+    }
+
+    clear() {
+      this.particles.length = 0;
+    }
+
+    update(deltaSeconds) {
+      for (let index = this.particles.length - 1; index >= 0; index -= 1) {
+        const particle = this.particles[index];
+        particle.age += deltaSeconds;
+        if (particle.age >= particle.life) {
+          this.particles[index] = this.particles[this.particles.length - 1];
+          this.particles.pop();
+          continue;
+        }
+        particle.x += particle.vx * deltaSeconds;
+        particle.y += particle.vy * deltaSeconds;
+        particle.vy += (particle.kind === 'spark' ? 100 : 8) * deltaSeconds;
+        particle.vx *= 1 - deltaSeconds * 0.7;
+      }
+    }
+
+    render(ctx) {
+      if (this.particles.length === 0) {
+        return;
+      }
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const particle of this.particles) {
+        const life = particle.age / particle.life;
+        const alpha = Math.sin(Math.PI * life) * (1 - life * 0.25);
+        if (alpha <= 0.015) {
+          continue;
+        }
+        const sprite = particle.kind === 'spark' ? this.sparkSprite : this.solvedSprite;
+        const size = particle.size * (particle.kind === 'solved' ? 0.7 + life * 0.7 : 1 - life * 0.45);
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(sprite, particle.x - size * 0.5, particle.y - size * 0.5, size, size);
+        if (particle.kind === 'spark') {
+          ctx.strokeStyle = 'rgba(255, 213, 132, 0.9)';
+          ctx.lineWidth = Math.max(0.8, size * 0.18);
+          ctx.beginPath();
+          ctx.moveTo(particle.x - particle.vx * 0.035, particle.y - particle.vy * 0.035);
+          ctx.lineTo(particle.x, particle.y);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+  }
+
+  /**
    * Renders a layered 2D fantasy blacksmith bellows room background, decorative
    * hanging tools & metal objects, glowing furnace, and central puzzle area.
    * Static masonry, brick floor, and architectural layers are cached offscreen
@@ -532,6 +709,8 @@
     constructor() {
       this.embers = new EmberParticleSystem(44);
       this.smoke = new SmokeParticleSystem(20);
+      this.dust = new DustParticleSystem(34);
+      this.bursts = new ForgeBurstParticleSystem();
       this.particlesEnabled = true;
       this.reducedMotion = false;
       this.staticCache = {
@@ -544,6 +723,33 @@
       if (this.particlesEnabled) {
         this.embers.update(deltaSeconds);
         this.smoke.update(deltaSeconds);
+        this.dust.update(deltaSeconds);
+        this.bursts.update(deltaSeconds);
+      }
+    }
+
+    updateBursts(deltaSeconds) {
+      if (this.particlesEnabled) {
+        this.bursts.update(deltaSeconds);
+      }
+    }
+
+    setParticlesEnabled(enabled) {
+      this.particlesEnabled = enabled;
+      if (!enabled) {
+        this.bursts.clear();
+      }
+    }
+
+    emitGearSparks(x, y, time) {
+      if (this.particlesEnabled && !this.reducedMotion) {
+        this.bursts.emitSparks(x, y, time);
+      }
+    }
+
+    emitSolvedGlow(x, y, radius) {
+      if (this.particlesEnabled && !this.reducedMotion) {
+        this.bursts.emitSolved(x, y, radius);
       }
     }
 
@@ -683,6 +889,7 @@
       if (this.particlesEnabled) {
         this.smoke.render(ctx, layout.furnace, elapsedSeconds, charcoalDraft);
         this.embers.render(ctx, layout.furnace, layout, elapsedSeconds, charcoalDraft, warningLevel);
+        this.dust.render(ctx, width, height, elapsedSeconds);
       }
 
       // Dynamic Layer 4: Foreground workshop equipment, central puzzle area, and vignette.
@@ -3800,9 +4007,11 @@
           if (event.key.toLowerCase() === 'a' && this.puzzleRings.stepSelected(-1)) {
             event.preventDefault();
             this.audio.playEffect('gear');
+            this.emitGearSparks();
           } else if (event.key.toLowerCase() === 'd' && this.puzzleRings.stepSelected(1)) {
             event.preventDefault();
             this.audio.playEffect('gear');
+            this.emitGearSparks();
           } else if (event.key === 'ArrowLeft') {
             event.preventDefault();
             this.irisShutter.isSelected = false;
@@ -3921,7 +4130,7 @@
 
       if (this.particlesToggle) {
         this.particlesToggle.addEventListener('change', () => {
-          this.workshopRenderer.particlesEnabled = this.particlesToggle.checked;
+          this.workshopRenderer.setParticlesEnabled(this.particlesToggle.checked);
         });
       }
       if (this.motionToggle) {
@@ -3963,6 +4172,7 @@
         if (this.puzzleRings.movePointer(point.x, point.y, event.pointerId, this.irisShutter)) {
           if (this.puzzleRings.targetDriverRotation !== previousRingRotation) {
             this.audio.playEffect('gear');
+            this.emitGearSparks();
           }
           this.canvas.style.cursor = 'grabbing';
           return;
@@ -4080,6 +4290,7 @@
         if (this.puzzleRings.endPointer(event.pointerId, pointInside)) {
           if (this.puzzleRings.targetDriverRotation !== previousRingRotation) {
             this.audio.playEffect('gear');
+            this.emitGearSparks();
           }
           if (this.canvas.hasPointerCapture(event.pointerId)) {
             this.canvas.releasePointerCapture(event.pointerId);
@@ -4367,6 +4578,20 @@
       return activated;
     }
 
+    emitGearSparks() {
+      const ring = this.puzzleRings.rings[this.puzzleRings.selectedIndex];
+      if (!ring) {
+        return;
+      }
+      const radius = this.irisShutter.radius * ring.radiusRatio;
+      const angle = ring.rotation;
+      this.workshopRenderer.emitGearSparks(
+        this.irisShutter.centerX + Math.cos(angle) * radius,
+        this.irisShutter.centerY + Math.sin(angle) * radius,
+        this.elapsedSeconds
+      );
+    }
+
     submitShadowPuzzle() {
       this.updateCountdown(Date.now());
       if (this.state !== GameState.PLAYING) {
@@ -4376,6 +4601,11 @@
       const submitted = this.shadowPuzzle.submit(this.irisShutter, this.puzzleRings);
       if (submitted) {
         this.audio.playEffect('success');
+        this.workshopRenderer.emitSolvedGlow(
+          this.irisShutter.centerX,
+          this.irisShutter.centerY,
+          this.irisShutter.radius
+        );
         this.timerRemainingSeconds = Math.max(
           0,
           (this.timerDeadline - Date.now()) / 1000
@@ -4638,6 +4868,9 @@
       }
       this.updateCountdown(Date.now());
       if (this.state !== GameState.PLAYING && this.state !== GameState.MENU) {
+        if (this.state === GameState.LEVEL_COMPLETE || this.state === GameState.GAME_OVER) {
+          this.workshopRenderer.updateBursts(deltaSeconds);
+        }
         return;
       }
       this.elapsedSeconds += deltaSeconds;
@@ -4744,6 +4977,7 @@
           this.shadowPuzzle
         );
       }
+      this.workshopRenderer.bursts.render(ctx);
     }
 
     wait(ms) {
