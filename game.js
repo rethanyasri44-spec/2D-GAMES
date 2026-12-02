@@ -3,6 +3,8 @@
 (() => {
   const GAME_TITLE = 'Cinder Aperture';
   const MAX_DEVICE_PIXEL_RATIO = 2;
+  const LEVEL_TIME_LIMIT_SECONDS = 90;
+  const LOW_TIME_WARNING_SECONDS = 15;
 
   const GameState = Object.freeze({
     LOADING: 'loading',
@@ -426,7 +428,7 @@
       this.staticCache.key = key;
     }
 
-    render(ctx, width, height, dpr, elapsedSeconds) {
+    render(ctx, width, height, dpr, elapsedSeconds, furnaceIntensity = 1) {
       const layout = this.computeLayout(width, height);
       this.ensureStaticBackground(layout, dpr);
 
@@ -443,9 +445,12 @@
       ctx.drawImage(this.staticCache.canvas, 0, 0, width, height);
 
       // Dynamic Layer 2b: Warm flickering forge light wash & animated bellows + firebox.
+      ctx.save();
+      ctx.globalAlpha = furnaceIntensity;
       this.renderDynamicForgeLight(ctx, layout, flicker);
-      this.renderAnimatedBellows(ctx, layout, bellowsCompression, elapsedSeconds);
       this.renderFurnaceFire(ctx, layout, elapsedSeconds, flicker);
+      ctx.restore();
+      this.renderAnimatedBellows(ctx, layout, bellowsCompression, elapsedSeconds);
 
       // Dynamic Layer 3: Subtle rising smoke wisps and small glowing embers.
       if (this.particlesEnabled) {
@@ -3350,6 +3355,8 @@
       this.pausePanel = document.getElementById('pause-panel');
       this.outcomePanel = document.getElementById('outcome-panel');
       this.pauseButton = document.getElementById('pause-button');
+      this.countdownTimer = document.getElementById('countdown-timer');
+      this.countdownValue = document.getElementById('countdown-value');
       this.playButton = document.getElementById('play-button');
       this.howButton = document.getElementById('how-button');
       this.settingsButton = document.getElementById('settings-button');
@@ -3365,6 +3372,8 @@
       this.viewport = { width: 0, height: 0, dpr: 1 };
       this.lastTimestamp = 0;
       this.elapsedSeconds = 0;
+      this.timerRemainingSeconds = LEVEL_TIME_LIMIT_SECONDS;
+      this.timerDeadline = null;
       this.animationFrameId = null;
 
       this.workshopRenderer = new WorkshopRenderer();
@@ -3398,6 +3407,9 @@
 
     bindEvents() {
       window.addEventListener('resize', this.handleResize);
+      document.addEventListener('visibilitychange', () => {
+        this.updateCountdown(Date.now());
+      });
       window.addEventListener('keydown', (event) => {
         if (this.state === GameState.PLAYING && this.shadowPuzzle.status !== 'success') {
           if (event.key.toLowerCase() === 'a' && this.puzzleRings.stepSelected(-1)) {
@@ -3731,8 +3743,51 @@
       this.transitionTo(GameState.PLAYING);
     }
 
+    updateCountdown(now) {
+      if (this.state !== GameState.PLAYING || this.timerDeadline === null) {
+        return;
+      }
+
+      if (this.shadowPuzzle.status !== 'success') {
+        this.timerRemainingSeconds = Math.max(0, (this.timerDeadline - now) / 1000);
+      }
+      this.renderCountdown();
+      if (this.timerRemainingSeconds <= 0) {
+        this.gameOver();
+      }
+    }
+
+    renderCountdown() {
+      if (this.countdownValue) {
+        const totalSeconds = Math.ceil(this.timerRemainingSeconds);
+        const minutes = Math.floor(totalSeconds / 60);
+        const seconds = totalSeconds % 60;
+        this.countdownValue.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+      }
+      if (this.countdownTimer) {
+        this.countdownTimer.classList.toggle(
+          'is-warning',
+          this.timerRemainingSeconds <= LOW_TIME_WARNING_SECONDS
+        );
+      }
+    }
+
     submitShadowPuzzle() {
-      return this.shadowPuzzle.submit(this.irisShutter, this.puzzleRings);
+      this.updateCountdown(Date.now());
+      if (this.state !== GameState.PLAYING) {
+        return false;
+      }
+
+      const submitted = this.shadowPuzzle.submit(this.irisShutter, this.puzzleRings);
+      if (submitted) {
+        this.timerRemainingSeconds = Math.max(
+          0,
+          (this.timerDeadline - Date.now()) / 1000
+        );
+        this.timerDeadline = null;
+        this.renderCountdown();
+      }
+      return submitted;
     }
 
     pauseGame() {
@@ -3770,6 +3825,9 @@
       this.canvas.dataset.gameState = nextState;
       this.closeOpenPanel();
       this.closeStatePanels();
+      if (this.countdownTimer) {
+        this.countdownTimer.hidden = nextState !== GameState.PLAYING;
+      }
 
       switch (nextState) {
         case GameState.MENU:
@@ -3787,10 +3845,21 @@
             this.puzzleRings.reset();
             this.apertureLight.reset();
             this.shadowPuzzle.reset();
+            this.timerRemainingSeconds = LEVEL_TIME_LIMIT_SECONDS;
           }
+          this.timerDeadline = Date.now() + this.timerRemainingSeconds * 1000;
+          this.renderCountdown();
           this.canvas.focus({ preventScroll: true });
           break;
         case GameState.PAUSED:
+          if (this.timerDeadline !== null) {
+            this.timerRemainingSeconds = Math.max(
+              0,
+              (this.timerDeadline - Date.now()) / 1000
+            );
+            this.timerDeadline = null;
+            this.renderCountdown();
+          }
           this.irisShutter.cancelPointer();
           this.puzzleRings.cancelPointer();
           if (this.pauseButton) {
@@ -3799,16 +3868,16 @@
           this.openPanel(this.pausePanel);
           break;
         case GameState.LEVEL_COMPLETE:
-          if (this.pauseButton) {
-            this.pauseButton.hidden = true;
-          }
-          this.openOutcome(GameState.LEVEL_COMPLETE);
-          break;
         case GameState.GAME_OVER:
+          this.timerDeadline = null;
           if (this.pauseButton) {
             this.pauseButton.hidden = true;
           }
-          this.openOutcome(GameState.GAME_OVER);
+          if (nextState === GameState.LEVEL_COMPLETE) {
+            this.openOutcome(GameState.LEVEL_COMPLETE);
+          } else {
+            this.openOutcome(GameState.GAME_OVER);
+          }
           break;
         default:
           break;
@@ -3966,6 +4035,10 @@
       if (this.state === GameState.PAUSED) {
         return;
       }
+      this.updateCountdown(Date.now());
+      if (this.state !== GameState.PLAYING && this.state !== GameState.MENU) {
+        return;
+      }
       this.elapsedSeconds += deltaSeconds;
       this.workshopRenderer.update(deltaSeconds);
       this.puzzleInteraction.update(deltaSeconds);
@@ -3981,6 +4054,10 @@
         const puzzleEvent = this.shadowPuzzle.update(deltaSeconds, this.irisShutter);
         if (puzzleEvent === 'complete') {
           this.completeLevel();
+        } else if (puzzleEvent === 'next') {
+          this.timerRemainingSeconds = LEVEL_TIME_LIMIT_SECONDS;
+          this.timerDeadline = Date.now() + LEVEL_TIME_LIMIT_SECONDS * 1000;
+          this.renderCountdown();
         }
       }
     }
@@ -3995,7 +4072,22 @@
         return;
       }
 
-      this.workshopRenderer.render(ctx, width, height, dpr, this.elapsedSeconds);
+      const timerIsActive =
+        this.state === GameState.PLAYING ||
+        this.state === GameState.PAUSED ||
+        this.state === GameState.LEVEL_COMPLETE ||
+        this.state === GameState.GAME_OVER;
+      const furnaceIntensity = timerIsActive
+        ? 0.12 + 0.88 * (this.timerRemainingSeconds / LEVEL_TIME_LIMIT_SECONDS)
+        : 1;
+      this.workshopRenderer.render(
+        ctx,
+        width,
+        height,
+        dpr,
+        this.elapsedSeconds,
+        furnaceIntensity
+      );
       const layout = this.workshopRenderer.computeLayout(width, height);
       const irisVisible =
         this.state === GameState.PLAYING ||

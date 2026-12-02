@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cinder Aperture</title>
-  <link rel="stylesheet" href="style.css?v=iris3" />
+  <link rel="stylesheet" href="style.css?v=countdown1" />
 </head>
 <body>
   <main id="game-container">
@@ -17,6 +17,11 @@
     <button id="pause-button" class="pause-button" type="button" aria-label="Pause game" hidden>
       <span aria-hidden="true"></span>
     </button>
+
+    <div id="countdown-timer" class="countdown-timer" role="timer" aria-label="Time remaining" hidden>
+      <span class="timer-label" aria-hidden="true">Time</span>
+      <time id="countdown-value">01:30</time>
+    </div>
 
     <div
       id="loading-screen"
@@ -140,6 +145,6 @@
     </section>
   </main>
 
-  <script defer src="game.js?v=ring-puzzle1"></script>
+  <script defer src="game.js?v=countdown1"></script>
 </body>
 </html>

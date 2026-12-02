@@ -431,6 +431,57 @@ body {
   transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
 }
 
+.countdown-timer {
+  position: absolute;
+  top: clamp(0.75rem, 2vw, 1.25rem);
+  left: 50%;
+  z-index: 7;
+  display: grid;
+  justify-items: center;
+  min-width: 6rem;
+  padding: 0.45rem 0.9rem 0.5rem;
+  transform: translateX(-50%);
+  border: 1px solid rgba(223, 139, 83, 0.5);
+  border-radius: 0.65rem;
+  background: rgba(12, 9, 10, 0.9);
+  color: var(--accent-amber);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  font-variant-numeric: tabular-nums;
+  transition: color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.countdown-timer[hidden] {
+  display: none;
+}
+
+.timer-label {
+  color: var(--text-muted);
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.countdown-timer time {
+  font-size: 1.35rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.countdown-timer.is-warning {
+  border-color: #ff6138;
+  color: #ff7950;
+  box-shadow: 0 0 18px rgba(255, 75, 38, 0.38);
+  animation: timer-warning 0.8s ease-in-out infinite alternate;
+}
+
+@keyframes timer-warning {
+  to {
+    box-shadow: 0 0 28px rgba(255, 75, 38, 0.72);
+  }
+}
+
 .pause-button[hidden] {
   display: none;
 }
