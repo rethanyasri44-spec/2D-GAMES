@@ -4924,6 +4924,7 @@
           this.showMenu();
           break;
         case GameState.PLAYING:
+          this.startLoop();
           this.audio.startWorkshop();
           this.hideMenu();
           this.closeOutcomePanel();
@@ -5228,6 +5229,7 @@
     }
 
     loop(timestamp) {
+      this.animationFrameId = null;
       const deltaSeconds = Math.min((timestamp - this.lastTimestamp) / 1000, 0.1);
       this.lastTimestamp = timestamp;
 
@@ -5236,7 +5238,9 @@
         this.render();
       }
 
-      this.animationFrameId = requestAnimationFrame(this.loop);
+      if (this.state !== GameState.PAUSED && this.animationFrameId === null) {
+        this.animationFrameId = requestAnimationFrame(this.loop);
+      }
     }
 
     update(deltaSeconds) {
