@@ -233,6 +233,15 @@
             </div>
           </div>
         </div>
+        <div id="game-over-content" class="game-over-content" hidden>
+          <p id="game-over-message" class="game-over-message">
+            The furnace light has faded completely. Take a breath, then forge again.
+          </p>
+          <div class="game-over-score">
+            <span>Final score</span>
+            <strong id="game-over-score">0</strong>
+          </div>
+        </div>
         <nav class="menu-actions" aria-label="Outcome menu">
           <button id="next-level-button" class="menu-button menu-button-primary" type="button" hidden>
             <span>Next Level</span>
@@ -248,6 +257,6 @@
     </section>
   </main>
 
-  <script defer src="game.js?v=completion2"></script>
+  <script defer src="game.js?v=gameover1"></script>
 </body>
 </html>

@@ -3981,6 +3981,8 @@
       this.completionTimeBonus = document.getElementById('completion-time-bonus');
       this.completionTimeRemaining = document.getElementById('completion-time-remaining');
       this.completionEarned = document.getElementById('completion-earned');
+      this.gameOverContent = document.getElementById('game-over-content');
+      this.gameOverScore = document.getElementById('game-over-score');
       this.particlesToggle = document.getElementById('particles-toggle');
       this.motionToggle = document.getElementById('motion-toggle');
       this.soundToggle = document.getElementById('sound-toggle');
@@ -4167,8 +4169,8 @@
         this.retryButton.addEventListener('click', () => {
           if (this.state === GameState.LEVEL_COMPLETE) {
             this.replayCompletedLevel();
-          } else {
-            this.startGame();
+          } else if (this.state === GameState.GAME_OVER) {
+            this.retryFailedLevel();
           }
         });
       }
@@ -4624,6 +4626,26 @@
       return true;
     }
 
+    retryFailedLevel() {
+      if (this.state !== GameState.GAME_OVER) {
+        return false;
+      }
+
+      const failedLevelIndex = this.shadowPuzzle.levelIndex;
+      this.timerDeadline = null;
+      this.lastPuzzleScore = 0;
+      this.lastTimeBonus = 0;
+      this.puzzleInteraction.reset();
+      this.shutterGearTrain.reset();
+      this.shadowPuzzle.reset(failedLevelIndex);
+      this.configureCurrentLevel();
+      this.timerRemainingSeconds = this.shadowPuzzle.target.timeLimitSeconds;
+      this.renderCountdown();
+      this.updateHUD();
+      this.transitionTo(GameState.PLAYING);
+      return true;
+    }
+
     resetRun(levelIndex = this.startLevelIndex) {
       this.elapsedSeconds = 0;
       this.score = 0;
@@ -4823,7 +4845,8 @@
           this.closePausePanel();
           if (
             previousState !== GameState.PAUSED &&
-            previousState !== GameState.LEVEL_COMPLETE
+            previousState !== GameState.LEVEL_COMPLETE &&
+            previousState !== GameState.GAME_OVER
           ) {
             this.resetRun();
           }
@@ -4914,16 +4937,17 @@
       const eyebrow = document.getElementById('outcome-eyebrow');
       const retryLabel = this.retryButton ? this.retryButton.querySelector('span') : null;
       const completed = outcome === GameState.LEVEL_COMPLETE;
+      const gameOver = outcome === GameState.GAME_OVER;
       const hasNextLevel =
         this.shadowPuzzle.levelIndex < this.shadowPuzzle.levels.length - 1;
       if (title) {
-        title.textContent = completed ? 'Puzzle Solved!' : 'Time Ran Out';
+        title.textContent = completed ? 'Puzzle Solved!' : 'The Forge Has Gone Dark';
       }
       if (eyebrow) {
-        eyebrow.textContent = completed ? 'The pattern is forged' : 'The forge has faded';
+        eyebrow.textContent = completed ? 'The pattern is forged' : 'The furnace light has faded';
       }
       if (retryLabel) {
-        retryLabel.textContent = completed ? 'Replay Level' : 'Try Again';
+        retryLabel.textContent = completed ? 'Replay Level' : 'Retry Level';
       }
       if (this.nextLevelButton) {
         this.nextLevelButton.hidden = !completed || !hasNextLevel;
@@ -4931,8 +4955,15 @@
       if (this.completionContent) {
         this.completionContent.hidden = !completed;
       }
+      if (this.gameOverContent) {
+        this.gameOverContent.hidden = !gameOver;
+      }
+      if (this.gameOverScore && gameOver) {
+        this.gameOverScore.textContent = this.score.toLocaleString('en-US');
+      }
       if (this.outcomePanel) {
         this.outcomePanel.classList.toggle('is-completion', completed);
+        this.outcomePanel.classList.toggle('is-game-over', gameOver);
       }
       if (completed) {
         const remainingSeconds = Math.floor(this.timerRemainingSeconds);
