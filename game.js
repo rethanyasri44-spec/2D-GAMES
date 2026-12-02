@@ -3390,9 +3390,17 @@
       this.settingsPanel = document.getElementById('settings-panel');
       this.pausePanel = document.getElementById('pause-panel');
       this.outcomePanel = document.getElementById('outcome-panel');
+      this.gameHud = document.getElementById('game-hud');
       this.pauseButton = document.getElementById('pause-button');
+      this.restartButton = document.getElementById('restart-button');
       this.countdownTimer = document.getElementById('countdown-timer');
       this.countdownValue = document.getElementById('countdown-value');
+      this.hudLevelValue = document.getElementById('hud-level-value');
+      this.hudObjectiveValue = document.getElementById('hud-objective-value');
+      this.hudScoreValue = document.getElementById('hud-score-value');
+      this.hudProgressValue = document.getElementById('hud-progress-value');
+      this.hudProgressBar = document.getElementById('hud-progress-bar');
+      this.hudProgressFill = document.getElementById('hud-progress-fill');
       this.playButton = document.getElementById('play-button');
       this.howButton = document.getElementById('how-button');
       this.settingsButton = document.getElementById('settings-button');
@@ -3408,6 +3416,7 @@
       this.viewport = { width: 0, height: 0, dpr: 1 };
       this.lastTimestamp = 0;
       this.elapsedSeconds = 0;
+      this.score = 0;
       this.timerRemainingSeconds = LEVEL_TIME_LIMIT_SECONDS;
       this.timerDeadline = null;
       this.animationFrameId = null;
@@ -3526,6 +3535,9 @@
       }
       if (this.resumeButton) {
         this.resumeButton.addEventListener('click', () => this.resumeGame());
+      }
+      if (this.restartButton) {
+        this.restartButton.addEventListener('click', () => this.restartGame());
       }
       if (this.pauseButton) {
         this.pauseButton.addEventListener('click', () => this.pauseGame());
@@ -3776,7 +3788,78 @@
     }
 
     startGame() {
+      this.score = 0;
       this.transitionTo(GameState.PLAYING);
+    }
+
+    restartGame() {
+      if (this.state !== GameState.PLAYING && this.state !== GameState.PAUSED) {
+        this.startGame();
+        return;
+      }
+
+      this.resetRun();
+      if (this.state === GameState.PAUSED) {
+        this.transitionTo(GameState.PLAYING);
+        return;
+      }
+
+      this.timerDeadline = Date.now() + LEVEL_TIME_LIMIT_SECONDS * 1000;
+      this.renderCountdown();
+      this.updateHUD();
+      this.canvas.focus({ preventScroll: true });
+    }
+
+    resetRun() {
+      this.elapsedSeconds = 0;
+      this.score = 0;
+      this.timerRemainingSeconds = LEVEL_TIME_LIMIT_SECONDS;
+      this.puzzleInteraction.reset();
+      this.irisShutter.reset();
+      this.shutterGearTrain.reset();
+      this.puzzleRings.reset();
+      this.apertureLight.reset();
+      this.shadowPuzzle.reset();
+      this.renderCountdown();
+      this.updateHUD();
+    }
+
+    updateHUD() {
+      const levels = this.shadowPuzzle.levels;
+      const levelCount = levels.length;
+      const target = this.shadowPuzzle.target;
+      const solvedCount =
+        this.shadowPuzzle.status === 'complete' ? levelCount : this.shadowPuzzle.levelIndex;
+
+      if (this.hudLevelValue) {
+        const currentLevel = Math.min(this.shadowPuzzle.levelIndex + 1, levelCount);
+        this.hudLevelValue.textContent =
+          `${String(currentLevel).padStart(2, '0')} / ${String(levelCount).padStart(2, '0')}`;
+      }
+      if (this.hudObjectiveValue) {
+        const objective =
+          this.shadowPuzzle.status === 'success'
+            ? 'Pattern aligned - holding for the seal'
+            : this.shadowPuzzle.status === 'incorrect'
+              ? 'Realign the aperture and gears'
+              : this.shadowPuzzle.status === 'complete'
+                ? 'All forge patterns aligned'
+                : `Match the ${target.name} shadow`;
+        this.hudObjectiveValue.textContent = objective;
+      }
+      if (this.hudScoreValue) {
+        this.hudScoreValue.textContent = this.score.toLocaleString('en-US');
+      }
+      if (this.hudProgressValue) {
+        this.hudProgressValue.textContent = `${solvedCount} / ${levelCount} solved`;
+      }
+      if (this.hudProgressBar) {
+        this.hudProgressBar.setAttribute('aria-valuemax', String(levelCount));
+        this.hudProgressBar.setAttribute('aria-valuenow', String(solvedCount));
+      }
+      if (this.hudProgressFill) {
+        this.hudProgressFill.style.width = `${(solvedCount / levelCount) * 100}%`;
+      }
     }
 
     updateCountdown(now) {
@@ -3799,6 +3882,7 @@
         const minutes = Math.floor(totalSeconds / 60);
         const seconds = totalSeconds % 60;
         this.countdownValue.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+        this.countdownValue.setAttribute('datetime', `PT${totalSeconds}S`);
       }
       const isLow = this.state === GameState.PLAYING &&
         this.timerRemainingSeconds <= LOW_TIME_WARNING_SECONDS;
@@ -3827,6 +3911,7 @@
         this.timerDeadline = null;
         this.renderCountdown();
       }
+      this.updateHUD();
       return submitted;
     }
 
@@ -3866,8 +3951,9 @@
       this.closeOpenPanel();
       this.closeStatePanels();
       this.renderCountdown();
-      if (this.countdownTimer) {
-        this.countdownTimer.hidden = nextState !== GameState.PLAYING;
+      if (this.gameHud) {
+        this.gameHud.hidden =
+          nextState !== GameState.PLAYING && nextState !== GameState.PAUSED;
       }
 
       switch (nextState) {
@@ -3879,17 +3965,11 @@
           this.closeOutcomePanel();
           this.closePausePanel();
           if (previousState !== GameState.PAUSED) {
-            this.elapsedSeconds = 0;
-            this.puzzleInteraction.reset();
-            this.irisShutter.reset();
-            this.shutterGearTrain.reset();
-            this.puzzleRings.reset();
-            this.apertureLight.reset();
-            this.shadowPuzzle.reset();
-            this.timerRemainingSeconds = LEVEL_TIME_LIMIT_SECONDS;
+            this.resetRun();
           }
           this.timerDeadline = Date.now() + this.timerRemainingSeconds * 1000;
           this.renderCountdown();
+          this.updateHUD();
           this.canvas.focus({ preventScroll: true });
           break;
         case GameState.PAUSED:
@@ -4092,13 +4172,20 @@
         this.irisShutter.shapeDepth
       );
       if (this.state === GameState.PLAYING) {
+        const previousPuzzleStatus = this.shadowPuzzle.status;
         const puzzleEvent = this.shadowPuzzle.update(deltaSeconds, this.irisShutter);
         if (puzzleEvent === 'complete') {
+          this.score += 100;
+          this.updateHUD();
           this.completeLevel();
         } else if (puzzleEvent === 'next') {
+          this.score += 100;
           this.timerRemainingSeconds = LEVEL_TIME_LIMIT_SECONDS;
           this.timerDeadline = Date.now() + LEVEL_TIME_LIMIT_SECONDS * 1000;
           this.renderCountdown();
+          this.updateHUD();
+        } else if (this.shadowPuzzle.status !== previousPuzzleStatus) {
+          this.updateHUD();
         }
       }
     }

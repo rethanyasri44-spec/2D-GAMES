@@ -425,60 +425,184 @@ body {
   margin-top: 0.65rem;
 }
 
-.pause-button {
-  position: absolute;
-  top: clamp(0.75rem, 2vw, 1.25rem);
-  right: clamp(0.75rem, 2vw, 1.25rem);
-  z-index: 7;
-  width: 2.75rem;
-  height: 2.75rem;
-  display: grid;
-  place-items: center;
-  border: 1px solid rgba(223, 139, 83, 0.5);
-  border-radius: 50%;
-  background: rgba(12, 9, 10, 0.88);
-  color: var(--text-primary);
-  cursor: pointer;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
-  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
-}
-
-.countdown-timer {
+.game-hud {
   position: absolute;
   top: clamp(0.75rem, 2vw, 1.25rem);
   left: 50%;
   z-index: 7;
+  width: min(1120px, calc(100% - 1.5rem));
   display: grid;
-  justify-items: center;
-  min-width: 6rem;
-  padding: 0.45rem 0.9rem 0.5rem;
+  grid-template-columns: minmax(4.5rem, 0.65fr) minmax(12rem, 2fr) minmax(5rem, 0.7fr) minmax(7rem, 0.9fr) auto;
+  grid-template-areas: "level objective score timer actions" "progress progress progress progress progress";
+  align-items: stretch;
+  gap: 0.5rem 0.65rem;
+  padding: 0.65rem 0.75rem;
   transform: translateX(-50%);
-  border: 1px solid rgba(223, 139, 83, 0.5);
-  border-radius: 0.65rem;
-  background: rgba(12, 9, 10, 0.9);
+  border: 1px solid rgba(223, 139, 83, 0.44);
+  border-radius: 12px;
+  background:
+    linear-gradient(135deg, rgba(53, 42, 38, 0.96), rgba(17, 14, 15, 0.96) 62%),
+    rgba(12, 9, 10, 0.94);
+  color: var(--text-primary);
+  box-shadow:
+    0 12px 36px rgba(0, 0, 0, 0.48),
+    inset 0 1px rgba(255, 194, 102, 0.08);
+  backdrop-filter: blur(12px);
+}
+
+.game-hud[hidden] {
+  display: none;
+}
+
+.hud-cell {
+  min-width: 0;
+  display: grid;
+  align-content: center;
+  gap: 0.2rem;
+  padding: 0.3rem 0.55rem;
+  border-left: 1px solid rgba(223, 139, 83, 0.15);
+}
+
+.hud-level {
+  grid-area: level;
+  border-left: 0;
+}
+
+.hud-objective {
+  grid-area: objective;
+}
+
+.hud-score {
+  grid-area: score;
+}
+
+.hud-label {
+  color: var(--text-muted);
+  font-size: 0.62rem;
+  font-weight: 750;
+  letter-spacing: 0.14em;
+  line-height: 1.15;
+  text-transform: uppercase;
+}
+
+.hud-cell strong {
+  overflow: hidden;
+  color: #f7eee3;
+  font-size: 0.92rem;
+  font-weight: 750;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hud-level strong,
+.hud-score strong {
   color: var(--accent-amber);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-score strong {
+  font-size: 1.05rem;
+}
+
+.countdown-timer {
+  grid-area: timer;
+  border-left-color: rgba(223, 139, 83, 0.3);
+  color: var(--accent-amber);
   font-variant-numeric: tabular-nums;
   transition: color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
 }
 
-.countdown-timer[hidden] {
-  display: none;
-}
-
-.timer-label {
-  color: var(--text-muted);
-  font-size: 0.58rem;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  line-height: 1;
-  text-transform: uppercase;
-}
-
 .countdown-timer time {
-  font-size: 1.35rem;
-  font-weight: 800;
-  line-height: 1.2;
+  font-size: 1.25rem;
+  font-weight: 850;
+  line-height: 1.15;
+}
+
+.hud-progress {
+  grid-area: progress;
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.15rem 0.55rem 0;
+}
+
+.hud-progress-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.hud-progress-heading > span:last-child {
+  color: #d6c1ae;
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-progress-track {
+  height: 0.35rem;
+  overflow: hidden;
+  border: 1px solid rgba(223, 139, 83, 0.2);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.5);
+}
+
+.hud-progress-track > span {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #c44a1d, #ff9a42);
+  box-shadow: 0 0 12px rgba(255, 122, 51, 0.65);
+  transition: width 0.35s ease;
+}
+
+.hud-actions {
+  grid-area: actions;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding-left: 0.35rem;
+  border-left: 1px solid rgba(223, 139, 83, 0.2);
+}
+
+.hud-icon-button {
+  width: 2.45rem;
+  height: 2.45rem;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid rgba(223, 139, 83, 0.48);
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(55, 37, 29, 0.95), rgba(20, 15, 15, 0.98));
+  color: var(--accent-amber);
+  cursor: pointer;
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.05);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+}
+
+.hud-icon-button:hover,
+.hud-icon-button:focus-visible {
+  transform: translateY(-1px);
+  border-color: var(--accent-ember);
+  box-shadow: 0 0 16px rgba(255, 106, 26, 0.28);
+  outline: none;
+}
+
+.hud-icon-button:active {
+  transform: translateY(0) scale(0.96);
+}
+
+.restart-button span {
+  font-size: 1.65rem;
+  line-height: 1;
+}
+
+.pause-button span {
+  width: 0.62rem;
+  height: 0.9rem;
+  border-left: 2.5px solid currentColor;
+  border-right: 2.5px solid currentColor;
 }
 
 .countdown-timer.is-warning {
@@ -504,7 +628,7 @@ body {
 @keyframes timer-critical {
   to {
     box-shadow: 0 0 36px rgba(255, 35, 18, 0.95);
-    transform: translateX(-50%) scale(1.06);
+    transform: scale(1.05);
   }
 }
 
@@ -518,19 +642,74 @@ body {
   display: none;
 }
 
-.pause-button span {
-  width: 0.7rem;
-  height: 1rem;
-  border-left: 3px solid currentColor;
-  border-right: 3px solid currentColor;
+@media (max-width: 760px) {
+  .game-hud {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-areas:
+      "level timer score actions"
+      "objective objective objective objective"
+      "progress progress progress progress";
+  }
+
+  .hud-objective {
+    border-left: 0;
+    border-top: 1px solid rgba(223, 139, 83, 0.15);
+    padding-top: 0.5rem;
+  }
+
+  .hud-actions {
+    justify-content: flex-end;
+  }
 }
 
-.pause-button:hover,
-.pause-button:focus-visible {
-  transform: scale(1.06);
-  border-color: var(--accent-ember);
-  box-shadow: 0 0 18px rgba(255, 106, 26, 0.24);
-  outline: none;
+@media (max-width: 460px) {
+  .game-hud {
+    width: calc(100% - 1rem);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas:
+      "level timer actions"
+      "score score score"
+      "objective objective objective"
+      "progress progress progress";
+    gap: 0.4rem;
+    padding: 0.5rem;
+  }
+
+  .hud-score {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    border-left: 0;
+    border-top: 1px solid rgba(223, 139, 83, 0.15);
+    padding-top: 0.4rem;
+  }
+
+  .hud-objective {
+    padding: 0.35rem 0.55rem;
+  }
+
+  .hud-cell {
+    padding-right: 0.35rem;
+    padding-left: 0.35rem;
+  }
+
+  .hud-label {
+    font-size: 0.55rem;
+    letter-spacing: 0.1em;
+  }
+
+  .hud-cell strong {
+    font-size: 0.82rem;
+  }
+
+  .countdown-timer time {
+    font-size: 1.05rem;
+  }
+
+  .hud-icon-button {
+    width: 2.15rem;
+    height: 2.15rem;
+  }
 }
 
 body.reduced-motion *,
@@ -542,6 +721,17 @@ body.reduced-motion *::after {
 }
 
 @media (max-height: 620px) {
+  .game-hud {
+    top: 0.5rem;
+    gap: 0.35rem 0.5rem;
+    padding: 0.45rem 0.6rem;
+  }
+
+  .hud-icon-button {
+    width: 2.15rem;
+    height: 2.15rem;
+  }
+
   .menu-panel {
     padding-top: 1.25rem;
     padding-bottom: 1.25rem;

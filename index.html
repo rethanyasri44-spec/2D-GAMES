@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cinder Aperture</title>
-  <link rel="stylesheet" href="style.css?v=charcoal1" />
+  <link rel="stylesheet" href="style.css?v=hud2" />
 </head>
 <body>
   <main id="game-container">
@@ -14,13 +14,53 @@
       tabindex="-1"
     ></canvas>
 
-    <button id="pause-button" class="pause-button" type="button" aria-label="Pause game" hidden>
-      <span aria-hidden="true"></span>
-    </button>
+    <div id="game-hud" class="game-hud" role="region" aria-label="Game status" hidden>
+      <div class="hud-cell hud-level">
+        <span class="hud-label">Level</span>
+        <strong id="hud-level-value">01 / 04</strong>
+      </div>
 
-    <div id="countdown-timer" class="countdown-timer" role="timer" aria-label="Time remaining" hidden>
-      <span class="timer-label" aria-hidden="true">Time</span>
-      <time id="countdown-value">01:30</time>
+      <div class="hud-cell hud-objective">
+        <span class="hud-label">Current objective</span>
+        <strong id="hud-objective-value">Match the Cinder Bloom shadow</strong>
+      </div>
+
+      <div class="hud-cell hud-score">
+        <span class="hud-label">Score</span>
+        <strong id="hud-score-value">0</strong>
+      </div>
+
+      <div id="countdown-timer" class="hud-cell countdown-timer" role="timer" aria-label="Time remaining">
+        <span class="hud-label">Time remaining</span>
+        <time id="countdown-value" datetime="PT90S">01:30</time>
+      </div>
+
+      <div class="hud-actions" aria-label="Game controls">
+        <button id="pause-button" class="hud-icon-button pause-button" type="button" aria-label="Pause game" title="Pause game" hidden>
+          <span aria-hidden="true"></span>
+        </button>
+        <button id="restart-button" class="hud-icon-button restart-button" type="button" aria-label="Restart game" title="Restart game">
+          <span aria-hidden="true">↻</span>
+        </button>
+      </div>
+
+      <div class="hud-progress">
+        <div class="hud-progress-heading">
+          <span class="hud-label">Puzzle progress</span>
+          <span id="hud-progress-value">0 / 4 solved</span>
+        </div>
+        <div
+          id="hud-progress-bar"
+          class="hud-progress-track"
+          role="progressbar"
+          aria-label="Puzzle levels completed"
+          aria-valuemin="0"
+          aria-valuemax="4"
+          aria-valuenow="0"
+        >
+          <span id="hud-progress-fill"></span>
+        </div>
+      </div>
     </div>
 
     <div
@@ -145,6 +185,6 @@
     </section>
   </main>
 
-  <script defer src="game.js?v=charcoal1"></script>
+  <script defer src="game.js?v=hud2"></script>
 </body>
 </html>
