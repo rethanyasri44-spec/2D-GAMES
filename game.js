@@ -204,12 +204,14 @@
       }
     }
 
-    render(ctx, furnace, time) {
+    render(ctx, furnace, time, draftRatio) {
+      const smokeBuild = 0.2 + 0.8 * (1 - draftRatio);
+      const smokeFade = 0.18 + 0.82 * Math.min(1, draftRatio / 0.12);
       ctx.save();
       for (const p of this.particles) {
         const fadeIn = Math.min(1, p.progress * 4);
         const fadeOut = 1 - p.progress;
-        const alpha = fadeIn * fadeOut * fadeOut * p.maxAlpha;
+        const alpha = fadeIn * fadeOut * fadeOut * p.maxAlpha * smokeBuild * smokeFade;
         if (alpha <= 0.008) {
           continue;
         }
@@ -222,7 +224,7 @@
           Math.sin(time * p.driftFreq + p.phase + p.progress * 2.5) * p.driftAmp * p.progress;
         const x = startX + sway;
         const y = startY - p.progress * riseHeight;
-        const size = p.baseSize * (0.7 + p.progress * 1.45);
+        const size = p.baseSize * (0.7 + p.progress * 1.45) * (1 + (1 - draftRatio) * 0.3);
 
         ctx.globalAlpha = alpha;
         ctx.drawImage(this.sprite, x - size * 0.5, y - size * 0.5, size, size);
@@ -272,12 +274,16 @@
       }
     }
 
-    render(ctx, furnace, layout, time) {
+    render(ctx, furnace, layout, time, draftRatio, warningLevel) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
 
       for (const p of this.particles) {
-        const alpha = Math.sin(p.progress * Math.PI) * (p.ambient ? 0.55 : 0.92);
+        const lifeAlpha = Math.sin(p.progress * Math.PI) * (p.ambient ? 0.55 : 0.92);
+        const fade = 0.08 + 0.92 * draftRatio;
+        const warningFlicker =
+          1 + warningLevel * (0.25 + 0.2 * Math.sin(time * 20 + p.phase));
+        const alpha = lifeAlpha * fade * warningFlicker;
         if (alpha <= 0.02) {
           continue;
         }
@@ -294,7 +300,7 @@
           Math.sin(time * p.driftFreq + p.phase + p.progress * 4.2) * p.driftAmp * p.progress;
         const x = startX + sway;
         const y = startY - p.progress * riseHeight;
-        const size = p.size * (1 - p.progress * 0.42);
+        const size = p.size * (1 - p.progress * 0.42) * (0.65 + draftRatio * 0.35);
 
         ctx.globalAlpha = alpha;
         ctx.drawImage(this.glowSprite, x - size * 0.5, y - size * 0.5, size, size);
@@ -428,9 +434,11 @@
       this.staticCache.key = key;
     }
 
-    render(ctx, width, height, dpr, elapsedSeconds, furnaceIntensity = 1) {
+    render(ctx, width, height, dpr, elapsedSeconds, draftRatio = 1) {
       const layout = this.computeLayout(width, height);
       this.ensureStaticBackground(layout, dpr);
+      const charcoalDraft = clamp(draftRatio, 0, 1);
+      const warningLevel = clamp((0.18 - charcoalDraft) / 0.18, 0, 1);
 
       const bellowsCycle = this.reducedMotion ? 0.5 : Math.sin(elapsedSeconds * 1.15);
       const bellowsCompression = (bellowsCycle + 1) * 0.5;
@@ -440,27 +448,37 @@
           Math.sin(elapsedSeconds * 5.2) * 0.045 +
           Math.sin(elapsedSeconds * 11.7) * 0.03 +
           bellowsCompression * 0.04;
+      const dyingFlicker =
+        warningLevel > 0 && !this.reducedMotion
+          ? 0.72 + warningLevel * (0.14 + Math.sin(elapsedSeconds * 18) * 0.14)
+          : 1;
+      const fireFlicker = flicker * (0.62 + charcoalDraft * 0.38) * dyingFlicker;
+      const lightOutput =
+        (0.12 + 0.88 * Math.pow(charcoalDraft, 1.25)) * dyingFlicker;
 
       // Blit cached static stone walls, brick floor, beams, wall props, and furnace shell.
       ctx.drawImage(this.staticCache.canvas, 0, 0, width, height);
 
       // Dynamic Layer 2b: Warm flickering forge light wash & animated bellows + firebox.
       ctx.save();
-      ctx.globalAlpha = furnaceIntensity;
-      this.renderDynamicForgeLight(ctx, layout, flicker);
-      this.renderFurnaceFire(ctx, layout, elapsedSeconds, flicker);
+      ctx.globalAlpha = lightOutput;
+      this.renderDynamicForgeLight(ctx, layout, fireFlicker);
+      this.renderFurnaceFire(ctx, layout, elapsedSeconds, fireFlicker, charcoalDraft);
       ctx.restore();
       this.renderAnimatedBellows(ctx, layout, bellowsCompression, elapsedSeconds);
 
       // Dynamic Layer 3: Subtle rising smoke wisps and small glowing embers.
       if (this.particlesEnabled) {
-        this.smoke.render(ctx, layout.furnace, elapsedSeconds);
-        this.embers.render(ctx, layout.furnace, layout, elapsedSeconds);
+        this.smoke.render(ctx, layout.furnace, elapsedSeconds, charcoalDraft);
+        this.embers.render(ctx, layout.furnace, layout, elapsedSeconds, charcoalDraft, warningLevel);
       }
 
       // Dynamic Layer 4: Foreground workshop equipment, central puzzle area, and vignette.
-      this.renderForegroundEquipment(ctx, layout, elapsedSeconds, flicker);
-      this.renderPuzzleArea(ctx, layout, flicker);
+      ctx.save();
+      ctx.globalAlpha = 0.3 + lightOutput * 0.7;
+      this.renderForegroundEquipment(ctx, layout, elapsedSeconds, fireFlicker);
+      this.renderPuzzleArea(ctx, layout, fireFlicker);
+      ctx.restore();
       this.renderHeaderPlaque(ctx, layout);
       this.renderVignette(ctx, layout);
     }
@@ -1172,7 +1190,7 @@
     /**
      * Animated furnace fire, glowing coals, arch rim glow, and bloom.
      */
-    renderFurnaceFire(ctx, layout, time, flicker) {
+    renderFurnaceFire(ctx, layout, time, flicker, draftRatio) {
       const { mouthCenterX, mouthBottomY, mouthWidth, mouthHeight } = layout.furnace;
       const archRadius = mouthWidth * 0.5;
       const archTopY = mouthBottomY - mouthHeight;
@@ -1220,7 +1238,8 @@
           mouthHeight *
           (0.6 - Math.abs(ratio) * 0.24) *
           (0.9 + Math.sin(time * 7 + i) * 0.1) *
-          flicker;
+          flicker *
+          (0.2 + draftRatio * 0.8);
         const tongueW = mouthWidth * 0.19;
 
         ctx.fillStyle = i % 2 === 0 ? 'rgba(255, 224, 150, 0.85)' : 'rgba(255, 145, 52, 0.85)';
@@ -1251,6 +1270,23 @@
         ctx.ellipse(cx, cy, mouthWidth * 0.08, 4.5, 0, 0, Math.PI * 2);
         ctx.fill();
       }
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 7; i += 1) {
+        const progress = (time * (0.24 + i * 0.025) + i * 0.17) % 1;
+        const sway = Math.sin(time * 2.4 + i * 1.7) * mouthWidth * 0.12;
+        const x = mouthCenterX + (i - 3) * mouthWidth * 0.1 + sway;
+        const y = mouthBottomY - 7 - progress * mouthHeight * 0.58;
+        const alpha = (1 - progress) * (0.14 + draftRatio * 0.42);
+        ctx.fillStyle = `rgba(255, ${Math.round(92 + progress * 96)}, 38, ${alpha.toFixed(3)})`;
+        ctx.shadowColor = PALETTE.orangeBright;
+        ctx.shadowBlur = 3 + draftRatio * 5;
+        ctx.beginPath();
+        ctx.arc(x, y, 1 + draftRatio * 1.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
 
       ctx.restore();
 
@@ -3764,11 +3800,15 @@
         const seconds = totalSeconds % 60;
         this.countdownValue.textContent = `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
       }
+      const isLow = this.state === GameState.PLAYING &&
+        this.timerRemainingSeconds <= LOW_TIME_WARNING_SECONDS;
+      const isCritical = isLow && this.timerRemainingSeconds <= 8;
       if (this.countdownTimer) {
-        this.countdownTimer.classList.toggle(
-          'is-warning',
-          this.timerRemainingSeconds <= LOW_TIME_WARNING_SECONDS
-        );
+        this.countdownTimer.classList.toggle('is-warning', isLow);
+        this.countdownTimer.classList.toggle('is-critical', isCritical);
+      }
+      if (this.container) {
+        this.container.classList.toggle('is-critical', isCritical);
       }
     }
 
@@ -3825,6 +3865,7 @@
       this.canvas.dataset.gameState = nextState;
       this.closeOpenPanel();
       this.closeStatePanels();
+      this.renderCountdown();
       if (this.countdownTimer) {
         this.countdownTimer.hidden = nextState !== GameState.PLAYING;
       }
@@ -4077,8 +4118,8 @@
         this.state === GameState.PAUSED ||
         this.state === GameState.LEVEL_COMPLETE ||
         this.state === GameState.GAME_OVER;
-      const furnaceIntensity = timerIsActive
-        ? 0.12 + 0.88 * (this.timerRemainingSeconds / LEVEL_TIME_LIMIT_SECONDS)
+      const charcoalDraft = timerIsActive
+        ? clamp(this.timerRemainingSeconds / LEVEL_TIME_LIMIT_SECONDS, 0, 1)
         : 1;
       this.workshopRenderer.render(
         ctx,
@@ -4086,7 +4127,7 @@
         height,
         dpr,
         this.elapsedSeconds,
-        furnaceIntensity
+        charcoalDraft
       );
       const layout = this.workshopRenderer.computeLayout(width, height);
       const irisVisible =
