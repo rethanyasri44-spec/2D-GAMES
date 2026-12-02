@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cinder Aperture</title>
-  <link rel="stylesheet" href="style.css?v=objectives2" />
+  <link rel="stylesheet" href="style.css?v=progression2" />
 </head>
 <body>
   <main id="game-container">
@@ -17,7 +17,7 @@
     <div id="game-hud" class="game-hud" role="region" aria-label="Game status" hidden>
       <div class="hud-cell hud-level">
         <span class="hud-label">Level</span>
-        <strong id="hud-level-value">01 / 04</strong>
+        <strong id="hud-level-value">01 / 10</strong>
       </div>
 
       <div class="hud-cell hud-objective">
@@ -32,7 +32,7 @@
 
       <div id="countdown-timer" class="hud-cell countdown-timer" role="timer" aria-label="Time remaining">
         <span class="hud-label">Time remaining</span>
-        <time id="countdown-value" datetime="PT90S">01:30</time>
+        <time id="countdown-value" datetime="PT120S">02:00</time>
       </div>
 
       <div class="hud-actions" aria-label="Game controls">
@@ -47,7 +47,7 @@
       <div class="hud-progress">
         <div class="hud-progress-heading">
           <span class="hud-label">Puzzle progress</span>
-          <span id="hud-progress-value">0 / 4 solved</span>
+          <span id="hud-progress-value">0 / 10 solved</span>
         </div>
         <div
           id="hud-progress-bar"
@@ -55,7 +55,7 @@
           role="progressbar"
           aria-label="Puzzle levels completed"
           aria-valuemin="0"
-          aria-valuemax="4"
+          aria-valuemax="10"
           aria-valuenow="0"
         >
           <span id="hud-progress-fill"></span>
@@ -185,6 +185,6 @@
     </section>
   </main>
 
-  <script defer src="game.js?v=objectives2"></script>
+  <script defer src="game.js?v=progression2"></script>
 </body>
 </html>

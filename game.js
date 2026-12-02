@@ -3,8 +3,17 @@
 (() => {
   const GAME_TITLE = 'Cinder Aperture';
   const MAX_DEVICE_PIXEL_RATIO = 2;
-  const LEVEL_TIME_LIMIT_SECONDS = 90;
+  const FIRST_LEVEL_TIME_LIMIT_SECONDS = 120;
   const LOW_TIME_WARNING_SECONDS = 15;
+  const UNLOCKED_LEVEL_STORAGE_KEY = 'cinder-aperture-unlocked-level';
+  const RING_GEAR_TOOTH_COUNTS = Object.freeze([18, 24, 30, 36, 42, 48]);
+  const RING_RADIUS_LAYOUTS = Object.freeze({
+    2: Object.freeze([0.52, 0.8]),
+    3: Object.freeze([0.4, 0.6, 0.8]),
+    4: Object.freeze([0.34, 0.49, 0.64, 0.79]),
+    5: Object.freeze([0.3, 0.42, 0.54, 0.66, 0.78]),
+    6: Object.freeze([0.27, 0.38, 0.49, 0.6, 0.71, 0.82]),
+  });
 
   const GameState = Object.freeze({
     LOADING: 'loading',
@@ -54,6 +63,25 @@
 
   function clamp(value, min, max) {
     return Math.max(min, Math.min(max, value));
+  }
+
+  function getRingRatios(ringCount) {
+    if (!Number.isInteger(ringCount) || !RING_RADIUS_LAYOUTS[ringCount]) {
+      throw new RangeError(`Unsupported puzzle ring count: ${ringCount}`);
+    }
+
+    const ratios = [1];
+    for (let index = 1; index < ringCount; index += 1) {
+      ratios.push(
+        -ratios[index - 1] *
+          (RING_GEAR_TOOTH_COUNTS[index - 1] / RING_GEAR_TOOTH_COUNTS[index])
+      );
+    }
+    return ratios;
+  }
+
+  function getTargetRingPositions(ringCount, driverRotation) {
+    return getRingRatios(ringCount).map((ratio) => ratio * driverRotation);
   }
 
   const Collision2D = Object.freeze({
@@ -2141,6 +2169,14 @@
       this.drag = null;
     }
 
+    configureBladeCount(bladeCount) {
+      if (![6, 8, 10, 12].includes(bladeCount)) {
+        throw new RangeError(`Unsupported shutter blade count: ${bladeCount}`);
+      }
+      this.bladeCount = bladeCount;
+      this.reset();
+    }
+
     syncLayout(layout) {
       this.centerX = layout.puzzle.centerX;
       this.centerY = layout.puzzle.centerY;
@@ -2643,16 +2679,7 @@
 
   class PuzzleRingSystem {
     constructor() {
-      this.rings = [
-        { radiusRatio: 0.48, toothCount: 18, ratio: 1, rotation: 0 },
-        { radiusRatio: 0.64, toothCount: 24, ratio: 0, rotation: 0 },
-        { radiusRatio: 0.80, toothCount: 30, ratio: 0, rotation: 0 },
-      ];
-      for (let index = 1; index < this.rings.length; index += 1) {
-        const previous = this.rings[index - 1];
-        this.rings[index].ratio =
-          -previous.ratio * (previous.toothCount / this.rings[index].toothCount);
-      }
+      this.rings = [];
       this.driverRotation = 0;
       this.targetDriverRotation = 0;
       this.selectedIndex = -1;
@@ -2661,6 +2688,18 @@
       this.invalidIndex = -1;
       this.invalidTime = 0;
       this.successTime = 0;
+      this.configure(3);
+    }
+
+    configure(ringCount) {
+      const ratios = getRingRatios(ringCount);
+      this.rings = ratios.map((ratio, index) => ({
+        radiusRatio: RING_RADIUS_LAYOUTS[ringCount][index],
+        toothCount: RING_GEAR_TOOTH_COUNTS[index],
+        ratio,
+        rotation: 0,
+      }));
+      this.reset();
     }
 
     reset() {
@@ -3133,45 +3172,100 @@
 
   class ShadowPuzzle {
     constructor() {
-      this.levels = [
+      const configurations = [
+        {
+          targetSilhouette: 'First Spark',
+          apertureConfiguration: { opening: 0.72, rotation: 0, shapeDepth: 0.5 },
+          bladeCount: 6,
+          ringCount: 2,
+          ringDriverRotation: Math.PI / 9,
+          timeLimitSeconds: 120,
+        },
         {
           targetSilhouette: 'Cinder Bloom',
-          apertureConfiguration: { opening: 0.4, rotation: 0, shapeDepth: 0 },
-          ringPositions: [Math.PI / 9, -Math.PI / 12, Math.PI / 15],
+          apertureConfiguration: { opening: 0.64, rotation: Math.PI / 12, shapeDepth: 0.25 },
+          bladeCount: 6,
+          ringCount: 2,
+          ringDriverRotation: -Math.PI / 9,
+          timeLimitSeconds: 115,
         },
         {
           targetSilhouette: 'Ember Star',
-          apertureConfiguration: {
-            opening: 0.56,
-            rotation: Math.PI / 12,
-            shapeDepth: 0.5,
-          },
-          ringPositions: [-2 * Math.PI / 9, Math.PI / 6, -2 * Math.PI / 15],
+          apertureConfiguration: { opening: 0.56, rotation: -Math.PI / 12, shapeDepth: 0.5 },
+          bladeCount: 8,
+          ringCount: 3,
+          ringDriverRotation: 2 * Math.PI / 9,
+          timeLimitSeconds: 110,
         },
         {
           targetSilhouette: 'Anvil Burst',
-          apertureConfiguration: {
-            opening: 0.72,
-            rotation: Math.PI / 6,
-            shapeDepth: 1,
-          },
-          ringPositions: [Math.PI / 3, -Math.PI / 4, Math.PI / 5],
+          apertureConfiguration: { opening: 0.48, rotation: Math.PI / 6, shapeDepth: 0.75 },
+          bladeCount: 8,
+          ringCount: 3,
+          ringDriverRotation: -2 * Math.PI / 9,
+          timeLimitSeconds: 105,
         },
         {
           targetSilhouette: 'Ashen Crown',
-          apertureConfiguration: {
-            opening: 0.32,
-            rotation: Math.PI / 12,
-            shapeDepth: 0.75,
-          },
-          ringPositions: [-Math.PI / 3, Math.PI / 4, -Math.PI / 5],
+          apertureConfiguration: { opening: 0.4, rotation: -Math.PI / 6, shapeDepth: 1 },
+          bladeCount: 8,
+          ringCount: 4,
+          ringDriverRotation: Math.PI / 3,
+          timeLimitSeconds: 100,
+        },
+        {
+          targetSilhouette: 'Forge Spiral',
+          apertureConfiguration: { opening: 0.32, rotation: Math.PI / 4, shapeDepth: 0.25 },
+          bladeCount: 10,
+          ringCount: 4,
+          ringDriverRotation: -Math.PI / 3,
+          timeLimitSeconds: 95,
+        },
+        {
+          targetSilhouette: 'Molten Crest',
+          apertureConfiguration: { opening: 0.24, rotation: -Math.PI / 4, shapeDepth: 0.5 },
+          bladeCount: 10,
+          ringCount: 5,
+          ringDriverRotation: 4 * Math.PI / 9,
+          timeLimitSeconds: 90,
+        },
+        {
+          targetSilhouette: 'Gilded Comet',
+          apertureConfiguration: { opening: 0.8, rotation: Math.PI / 3, shapeDepth: 0.75 },
+          bladeCount: 10,
+          ringCount: 5,
+          ringDriverRotation: -4 * Math.PI / 9,
+          timeLimitSeconds: 85,
+        },
+        {
+          targetSilhouette: 'Furnace Eye',
+          apertureConfiguration: { opening: 0.16, rotation: -Math.PI / 3, shapeDepth: 1 },
+          bladeCount: 12,
+          ringCount: 6,
+          ringDriverRotation: 5 * Math.PI / 9,
+          timeLimitSeconds: 80,
+        },
+        {
+          targetSilhouette: 'Black Anvil',
+          apertureConfiguration: { opening: 0.08, rotation: 5 * Math.PI / 12, shapeDepth: 0.5 },
+          bladeCount: 12,
+          ringCount: 6,
+          ringDriverRotation: -5 * Math.PI / 9,
+          timeLimitSeconds: 75,
         },
       ];
+      this.levels = configurations.map((configuration) => ({
+        ...configuration,
+        ringPositions: getTargetRingPositions(
+          configuration.ringCount,
+          configuration.ringDriverRotation
+        ),
+      }));
       this.reset();
     }
 
-    reset() {
-      this.levelIndex = 0;
+    reset(levelIndex = 0) {
+      this.levelIndex = clamp(Math.trunc(levelIndex), 0, this.levels.length - 1);
       this.status = 'ready';
       this.feedbackTime = 0;
       this.successTime = 0;
@@ -3469,7 +3563,7 @@
       this.lastTimestamp = 0;
       this.elapsedSeconds = 0;
       this.score = 0;
-      this.timerRemainingSeconds = LEVEL_TIME_LIMIT_SECONDS;
+      this.timerRemainingSeconds = FIRST_LEVEL_TIME_LIMIT_SECONDS;
       this.timerDeadline = null;
       this.animationFrameId = null;
 
@@ -3481,6 +3575,11 @@
       this.apertureLight = new ApertureLightSystem();
       this.shadowPuzzle = new ShadowPuzzle();
       this.shadowPuzzleRenderer = new ShadowPuzzleRenderer();
+      this.unlockedLevel = this.loadUnlockedLevel(this.shadowPuzzle.levels.length);
+      this.startLevelIndex = this.unlockedLevel - 1;
+      this.configureCurrentLevel();
+      this.timerRemainingSeconds = this.shadowPuzzle.target.timeLimitSeconds;
+      this.updatePlayButtonLabel();
 
       this.handleResize = this.resizeCanvas.bind(this);
       this.loop = this.loop.bind(this);
@@ -3846,7 +3945,63 @@
 
     startGame() {
       this.score = 0;
+      this.startLevelIndex = this.unlockedLevel - 1;
       this.transitionTo(GameState.PLAYING);
+    }
+
+    loadUnlockedLevel(levelCount) {
+      try {
+        const savedLevel = window.localStorage.getItem(UNLOCKED_LEVEL_STORAGE_KEY);
+        if (savedLevel === null) {
+          return 1;
+        }
+        const parsedLevel = Number(savedLevel);
+        return Number.isInteger(parsedLevel) && parsedLevel >= 1
+          ? Math.min(parsedLevel, levelCount)
+          : 1;
+      } catch (error) {
+        console.warn('Saved level progress could not be loaded:', error);
+        return 1;
+      }
+    }
+
+    saveUnlockedLevel() {
+      try {
+        window.localStorage.setItem(
+          UNLOCKED_LEVEL_STORAGE_KEY,
+          String(this.unlockedLevel)
+        );
+      } catch (error) {
+        console.warn('Saved level progress could not be stored:', error);
+      }
+    }
+
+    updatePlayButtonLabel() {
+      const label = this.playButton ? this.playButton.querySelector('span:last-child') : null;
+      if (label) {
+        label.textContent =
+          this.unlockedLevel > 1 ? `Continue - Level ${this.unlockedLevel}` : 'Play Game';
+      }
+    }
+
+    unlockNextLevel() {
+      const nextUnlockedLevel = Math.min(
+        this.shadowPuzzle.levelIndex + 2,
+        this.shadowPuzzle.levels.length
+      );
+      if (nextUnlockedLevel <= this.unlockedLevel) {
+        return;
+      }
+      this.unlockedLevel = nextUnlockedLevel;
+      this.saveUnlockedLevel();
+      this.updatePlayButtonLabel();
+    }
+
+    configureCurrentLevel() {
+      const level = this.shadowPuzzle.target;
+      this.irisShutter.configureBladeCount(level.bladeCount);
+      this.puzzleRings.configure(level.ringCount);
+      this.apertureLight.reset();
     }
 
     restartGame() {
@@ -3855,28 +4010,27 @@
         return;
       }
 
-      this.resetRun();
+      this.resetRun(this.shadowPuzzle.levelIndex);
       if (this.state === GameState.PAUSED) {
         this.transitionTo(GameState.PLAYING);
         return;
       }
 
-      this.timerDeadline = Date.now() + LEVEL_TIME_LIMIT_SECONDS * 1000;
+      this.timerDeadline =
+        Date.now() + this.timerRemainingSeconds * 1000;
       this.renderCountdown();
       this.updateHUD();
       this.canvas.focus({ preventScroll: true });
     }
 
-    resetRun() {
+    resetRun(levelIndex = this.startLevelIndex) {
       this.elapsedSeconds = 0;
       this.score = 0;
-      this.timerRemainingSeconds = LEVEL_TIME_LIMIT_SECONDS;
       this.puzzleInteraction.reset();
-      this.irisShutter.reset();
       this.shutterGearTrain.reset();
-      this.puzzleRings.reset();
-      this.apertureLight.reset();
-      this.shadowPuzzle.reset();
+      this.shadowPuzzle.reset(levelIndex);
+      this.configureCurrentLevel();
+      this.timerRemainingSeconds = this.shadowPuzzle.target.timeLimitSeconds;
       this.renderCountdown();
       this.updateHUD();
     }
@@ -3966,6 +4120,7 @@
         );
         this.timerDeadline = null;
         this.renderCountdown();
+        this.unlockNextLevel();
       }
       this.updateHUD();
       return submitted;
@@ -4236,8 +4391,9 @@
           this.completeLevel();
         } else if (puzzleEvent === 'next') {
           this.score += 100;
-          this.timerRemainingSeconds = LEVEL_TIME_LIMIT_SECONDS;
-          this.timerDeadline = Date.now() + LEVEL_TIME_LIMIT_SECONDS * 1000;
+          this.configureCurrentLevel();
+          this.timerRemainingSeconds = this.shadowPuzzle.target.timeLimitSeconds;
+          this.timerDeadline = Date.now() + this.timerRemainingSeconds * 1000;
           this.renderCountdown();
           this.updateHUD();
         } else if (this.shadowPuzzle.status !== previousPuzzleStatus) {
@@ -4262,7 +4418,11 @@
         this.state === GameState.LEVEL_COMPLETE ||
         this.state === GameState.GAME_OVER;
       const charcoalDraft = timerIsActive
-        ? clamp(this.timerRemainingSeconds / LEVEL_TIME_LIMIT_SECONDS, 0, 1)
+        ? clamp(
+            this.timerRemainingSeconds / this.shadowPuzzle.target.timeLimitSeconds,
+            0,
+            1
+          )
         : 1;
       this.workshopRenderer.render(
         ctx,
