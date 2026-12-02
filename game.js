@@ -81,6 +81,24 @@
     ctx.closePath();
   }
 
+  function traceSilhouettePath(ctx, centerX, centerY, radius, blades, rotation, shapeDepth) {
+    const steps = blades * 12;
+    ctx.beginPath();
+    for (let step = 0; step <= steps; step += 1) {
+      const angle = (step / steps) * Math.PI * 2;
+      const lobe = 0.5 + 0.5 * Math.cos(blades * (angle - rotation));
+      const pointRadius = radius * (1 - shapeDepth * 0.22 * lobe);
+      const x = centerX + Math.cos(angle) * pointRadius;
+      const y = centerY + Math.sin(angle) * pointRadius;
+      if (step === 0) {
+        ctx.moveTo(x, y);
+      } else {
+        ctx.lineTo(x, y);
+      }
+    }
+    ctx.closePath();
+  }
+
   /**
    * Draws a small copper/iron rivet head with a top-warm highlight.
    */
@@ -1992,6 +2010,8 @@
       this.radius = 0;
       this.opening = 0.72;
       this.targetOpening = 0.72;
+      this.shapeDepth = 0.5;
+      this.targetShapeDepth = 0.5;
       this.rotation = 0;
       this.targetRotation = 0;
       this.isHovered = false;
@@ -2008,6 +2028,8 @@
     reset() {
       this.opening = 0.72;
       this.targetOpening = 0.72;
+      this.shapeDepth = 0.5;
+      this.targetShapeDepth = 0.5;
       this.rotation = 0;
       this.targetRotation = 0;
       this.isSelected = false;
@@ -2076,8 +2098,19 @@
       this.targetOpening = this.targetOpening > 0.5 ? 0.08 : 0.82;
     }
 
+    adjustOpening(amount) {
+      this.targetOpening = clamp(this.targetOpening + amount, 0.08, 0.82);
+      this.isSelected = true;
+    }
+
+    adjustShape(amount) {
+      this.targetShapeDepth = clamp(this.targetShapeDepth + amount, 0, 1);
+      this.isSelected = true;
+    }
+
     rotateBy(radians) {
       this.targetRotation += radians;
+      this.isSelected = true;
     }
 
     shortestAngleDelta(angle) {
@@ -2087,6 +2120,7 @@
     update(deltaSeconds) {
       const easing = 1 - Math.exp(-deltaSeconds * 8);
       this.opening += (this.targetOpening - this.opening) * easing;
+      this.shapeDepth += (this.targetShapeDepth - this.shapeDepth) * easing;
       this.rotation += this.shortestAngleDelta(this.targetRotation - this.rotation) * easing;
     }
 
@@ -2234,14 +2268,28 @@
       aperture.addColorStop(0.72, 'rgba(255, 166, 65, 0.12)');
       aperture.addColorStop(1, 'rgba(255, 106, 26, 0.38)');
       ctx.fillStyle = aperture;
-      ctx.beginPath();
-      ctx.arc(cx, cy, innerRadius, 0, Math.PI * 2);
+      traceSilhouettePath(
+        ctx,
+        cx,
+        cy,
+        innerRadius,
+        this.bladeCount,
+        this.rotation,
+        this.shapeDepth
+      );
       ctx.fill();
 
       ctx.strokeStyle = `rgba(255, 145, 56, ${(0.2 + Math.sin(time * 2.4) * 0.035).toFixed(3)})`;
       ctx.lineWidth = Math.max(1, radius * 0.025);
-      ctx.beginPath();
-      ctx.arc(cx, cy, innerRadius * 0.96, 0, Math.PI * 2);
+      traceSilhouettePath(
+        ctx,
+        cx,
+        cy,
+        innerRadius * 0.96,
+        this.bladeCount,
+        this.rotation,
+        this.shapeDepth
+      );
       ctx.stroke();
 
       const hubRadius = radius * 0.105;
@@ -2269,7 +2317,8 @@
       ctx.textBaseline = 'middle';
       ctx.font = `700 ${clamp(radius * 0.105, 7, 10)}px system-ui, sans-serif`;
       ctx.fillStyle = PALETTE.textMuted;
-      ctx.fillText('DRAG / Q-E TURN  •  CLICK / O OPEN', cx, cy + radius * 1.15);
+      ctx.fillText('DRAG / Q-E TURN  •  W/S SHAPE', cx, cy + radius * 1.11);
+      ctx.fillText('[ / ] SIZE  •  CLICK / O OPEN', cx, cy + radius * 1.24);
 
       ctx.restore();
     }
@@ -2297,9 +2346,9 @@
       ]);
     }
 
-    update(deltaSeconds, opening) {
+    update(deltaSeconds, opening, shapeDepth) {
       const progress = clamp((opening - 0.04) / 0.68, 0, 1);
-      const targetStrength = progress * progress * (3 - 2 * progress);
+      const targetStrength = progress * progress * (3 - 2 * progress) * (1 - shapeDepth * 0.08);
       const easing = 1 - Math.exp(-deltaSeconds * 5.5);
       this.strength += (targetStrength - this.strength) * easing;
     }
@@ -2392,6 +2441,235 @@
     }
   }
 
+  class ShadowPuzzle {
+    constructor() {
+      this.levels = [
+        { name: 'Cinder Bloom', opening: 0.4, rotation: 0, shapeDepth: 0 },
+        { name: 'Ember Star', opening: 0.56, rotation: Math.PI / 12, shapeDepth: 0.5 },
+        { name: 'Anvil Burst', opening: 0.72, rotation: Math.PI / 6, shapeDepth: 1 },
+        { name: 'Ashen Crown', opening: 0.32, rotation: Math.PI / 12, shapeDepth: 0.75 },
+      ];
+      this.reset();
+    }
+
+    reset() {
+      this.levelIndex = 0;
+      this.status = 'ready';
+      this.feedbackTime = 0;
+      this.successTime = 0;
+    }
+
+    get target() {
+      return this.levels[this.levelIndex];
+    }
+
+    angleError(angle, targetAngle, period) {
+      return Math.abs(
+        ((angle - targetAngle + period * 0.5) % period + period) % period - period * 0.5
+      );
+    }
+
+    matches(iris) {
+      const target = this.target;
+      const period = (Math.PI * 2) / iris.bladeCount;
+      const rotationTolerance = 0.07;
+
+      return (
+        Math.abs(iris.targetOpening - target.opening) <= 0.005 &&
+        Math.abs(iris.opening - target.opening) <= 0.06 &&
+        Math.abs(iris.targetShapeDepth - target.shapeDepth) <= 0.005 &&
+        Math.abs(iris.shapeDepth - target.shapeDepth) <= 0.1 &&
+        this.angleError(iris.targetRotation, target.rotation, period) <= 0.005 &&
+        this.angleError(iris.rotation, target.rotation, period) <= rotationTolerance
+      );
+    }
+
+    submit(iris) {
+      if (this.status === 'success' || this.status === 'complete') {
+        return false;
+      }
+
+      if (this.matches(iris)) {
+        this.status = 'success';
+        this.successTime = 0;
+        this.feedbackTime = 0;
+        return true;
+      }
+
+      this.status = 'incorrect';
+      this.feedbackTime = 1.1;
+      return false;
+    }
+
+    update(deltaSeconds, iris) {
+      if (this.status === 'incorrect') {
+        this.feedbackTime -= deltaSeconds;
+        if (this.feedbackTime <= 0) {
+          this.status = 'ready';
+        }
+      } else if (this.status === 'success') {
+        this.successTime += deltaSeconds;
+        if (this.successTime >= 1.8) {
+          if (this.levelIndex >= this.levels.length - 1) {
+            this.status = 'complete';
+            return 'complete';
+          }
+          this.levelIndex += 1;
+          this.status = 'ready';
+          iris.isSelected = false;
+          return 'next';
+        }
+      }
+      return null;
+    }
+
+    getCheckButton(iris) {
+      const width = iris.radius * 1.42;
+      const height = Math.max(19, iris.radius * 0.34);
+      return {
+        x: iris.centerX - width * 0.5,
+        y: iris.centerY + iris.radius * 1.57,
+        width,
+        height,
+      };
+    }
+
+    containsCheckButton(x, y, iris) {
+      const button = this.getCheckButton(iris);
+      return (
+        x >= button.x &&
+        x <= button.x + button.width &&
+        y >= button.y &&
+        y <= button.y + button.height
+      );
+    }
+
+    render(ctx, iris, time) {
+      if (iris.radius <= 0) {
+        return;
+      }
+
+      const target = this.target;
+      const targetRadius = Math.max(12, iris.radius * 0.29);
+      const targetY = iris.centerY - iris.radius * 1.58;
+      const targetShapeRadius = targetRadius * (0.28 + target.opening * 0.58);
+
+      ctx.save();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `700 ${clamp(iris.radius * 0.105, 7, 10)}px system-ui, sans-serif`;
+      ctx.fillStyle = this.status === 'incorrect' ? '#ff7950' : PALETTE.amberGlow;
+      ctx.fillText(
+        `TARGET ${this.levelIndex + 1}/${this.levels.length}  •  ${target.name.toUpperCase()}`,
+        iris.centerX,
+        targetY - targetRadius - 8
+      );
+
+      const plate = ctx.createRadialGradient(
+        iris.centerX - targetRadius * 0.25,
+        targetY - targetRadius * 0.32,
+        1,
+        iris.centerX,
+        targetY,
+        targetRadius * 1.25
+      );
+      plate.addColorStop(0, '#9a572d');
+      plate.addColorStop(0.7, '#4c3025');
+      plate.addColorStop(1, '#1a1415');
+      ctx.fillStyle = plate;
+      ctx.beginPath();
+      ctx.arc(iris.centerX, targetY, targetRadius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.shadowColor = this.status === 'incorrect' ? '#ff6138' : PALETTE.amberGlow;
+      ctx.shadowBlur = 8;
+      traceSilhouettePath(
+        ctx,
+        iris.centerX,
+        targetY,
+        targetShapeRadius,
+        iris.bladeCount,
+        target.rotation,
+        target.shapeDepth
+      );
+      ctx.fillStyle = '#090809';
+      ctx.fill();
+      ctx.strokeStyle = this.status === 'incorrect' ? '#ff7950' : PALETTE.amberGlow;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+
+      if (this.status === 'success') {
+        const progress = clamp(this.successTime / 1.8, 0, 1);
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = 1 - progress;
+        ctx.strokeStyle = PALETTE.cinderCore;
+        ctx.lineWidth = 2;
+        for (let ring = 0; ring < 3; ring += 1) {
+          const ringRadius = iris.radius * (1.05 + progress * 1.25 + ring * 0.12);
+          ctx.beginPath();
+          ctx.arc(iris.centerX, iris.centerY, ringRadius, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        for (let spark = 0; spark < 10; spark += 1) {
+          const angle = (spark / 10) * Math.PI * 2 + time * 0.7;
+          const distance = iris.radius * (1.1 + progress * 0.9);
+          const x = iris.centerX + Math.cos(angle) * distance;
+          const y = iris.centerY + Math.sin(angle) * distance;
+          ctx.fillStyle = PALETTE.amberGlow;
+          ctx.beginPath();
+          ctx.arc(x, y, Math.max(1.5, iris.radius * 0.025), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      } else if (this.status === 'incorrect') {
+        ctx.strokeStyle = `rgba(255, 91, 52, ${(this.feedbackTime / 1.1).toFixed(3)})`;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(iris.centerX, iris.centerY, iris.radius * 1.04, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      const button = this.getCheckButton(iris);
+      const buttonGradient = ctx.createLinearGradient(button.x, button.y, button.x, button.y + button.height);
+      if (this.status === 'success') {
+        buttonGradient.addColorStop(0, '#b4772f');
+        buttonGradient.addColorStop(1, '#5e361b');
+      } else if (this.status === 'incorrect') {
+        buttonGradient.addColorStop(0, '#8e3924');
+        buttonGradient.addColorStop(1, '#421a17');
+      } else {
+        buttonGradient.addColorStop(0, '#684329');
+        buttonGradient.addColorStop(1, '#2b1d18');
+      }
+      ctx.fillStyle = buttonGradient;
+      roundedRectPath(ctx, button.x, button.y, button.width, button.height, button.height * 0.35);
+      ctx.fill();
+      ctx.strokeStyle =
+        this.status === 'success'
+          ? PALETTE.cinderCore
+          : this.status === 'incorrect'
+            ? '#ff7950'
+            : 'rgba(223, 139, 83, 0.82)';
+      ctx.lineWidth = this.status === 'success' ? 2 : 1;
+      ctx.stroke();
+
+      ctx.font = `700 ${clamp(iris.radius * 0.12, 8, 11)}px system-ui, sans-serif`;
+      ctx.fillStyle = PALETTE.textWarm;
+      const buttonLabel =
+        this.status === 'success'
+          ? 'MATCHED!'
+          : this.status === 'incorrect'
+            ? 'MISALIGNED'
+            : 'CHECK SHADOW';
+      ctx.fillText(buttonLabel, iris.centerX, button.y + button.height * 0.52);
+      ctx.restore();
+    }
+  }
+
   /**
    * Coordinates initialization, responsive canvas sizing, loading screen
    * transitions, and the core animation loop for Cinder Aperture.
@@ -2431,6 +2709,7 @@
       this.puzzleInteraction = new PuzzleInteraction();
       this.irisShutter = new IrisShutter();
       this.apertureLight = new ApertureLightSystem();
+      this.shadowPuzzle = new ShadowPuzzle();
 
       this.handleResize = this.resizeCanvas.bind(this);
       this.loop = this.loop.bind(this);
@@ -2456,7 +2735,7 @@
     bindEvents() {
       window.addEventListener('resize', this.handleResize);
       window.addEventListener('keydown', (event) => {
-        if (this.state === GameState.PLAYING) {
+        if (this.state === GameState.PLAYING && this.shadowPuzzle.status !== 'success') {
           if (event.key === 'ArrowLeft') {
             event.preventDefault();
             this.irisShutter.isSelected = false;
@@ -2475,8 +2754,9 @@
             this.puzzleInteraction.navigate(0, 1);
           } else if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
             event.preventDefault();
-            this.irisShutter.isSelected = false;
-            this.puzzleInteraction.activateSelected();
+            if (!this.puzzleInteraction.activateSelected()) {
+              this.submitShadowPuzzle();
+            }
           } else if (event.key.toLowerCase() === 'q') {
             this.puzzleInteraction.select(-1);
             this.irisShutter.isSelected = true;
@@ -2489,6 +2769,20 @@
             this.puzzleInteraction.select(-1);
             this.irisShutter.isSelected = true;
             this.irisShutter.toggle();
+          } else if (event.key === '[') {
+            this.puzzleInteraction.select(-1);
+            this.irisShutter.adjustOpening(-0.08);
+          } else if (event.key === ']') {
+            this.puzzleInteraction.select(-1);
+            this.irisShutter.adjustOpening(0.08);
+          } else if (event.key.toLowerCase() === 'w') {
+            this.puzzleInteraction.select(-1);
+            this.irisShutter.adjustShape(0.25);
+          } else if (event.key.toLowerCase() === 's') {
+            this.puzzleInteraction.select(-1);
+            this.irisShutter.adjustShape(-0.25);
+          } else if (event.key.toLowerCase() === 'f' && !event.repeat) {
+            this.submitShadowPuzzle();
           }
         }
 
@@ -2567,6 +2861,10 @@
           this.canvas.style.cursor = 'grabbing';
           return;
         }
+        if (this.shadowPuzzle.containsCheckButton(point.x, point.y, this.irisShutter)) {
+          this.canvas.style.cursor = this.shadowPuzzle.status === 'success' ? 'default' : 'pointer';
+          return;
+        }
         if (this.irisShutter.isHovered) {
           this.canvas.style.cursor = 'grab';
           return;
@@ -2593,8 +2891,17 @@
           return;
         }
         const point = this.canvasPoint(event);
+        if (this.shadowPuzzle.status === 'success') {
+          return;
+        }
+        if (this.shadowPuzzle.containsCheckButton(point.x, point.y, this.irisShutter)) {
+          event.preventDefault();
+          this.submitShadowPuzzle();
+          return;
+        }
         if (this.irisShutter.beginPointer(point.x, point.y, event.pointerId)) {
           this.puzzleInteraction.select(-1);
+          this.irisShutter.isSelected = true;
           event.preventDefault();
           this.canvas.setPointerCapture(event.pointerId);
           this.canvas.style.cursor = 'grabbing';
@@ -2611,6 +2918,23 @@
           this.puzzleInteraction.select(-1);
         }
       });
+
+      this.canvas.addEventListener(
+        'wheel',
+        (event) => {
+          if (this.state !== GameState.PLAYING || this.shadowPuzzle.status === 'success') {
+            return;
+          }
+          const point = this.canvasPoint(event);
+          if (!this.irisShutter.contains(point.x, point.y)) {
+            return;
+          }
+          event.preventDefault();
+          this.puzzleInteraction.select(-1);
+          this.irisShutter.adjustOpening(event.deltaY < 0 ? 0.08 : -0.08);
+        },
+        { passive: false }
+      );
 
       this.canvas.addEventListener('pointerup', (event) => {
         if (this.irisShutter.endPointer(event.pointerId)) {
@@ -2695,6 +3019,10 @@
       this.transitionTo(GameState.PLAYING);
     }
 
+    submitShadowPuzzle() {
+      return this.shadowPuzzle.submit(this.irisShutter);
+    }
+
     pauseGame() {
       this.transitionTo(GameState.PAUSED);
     }
@@ -2744,6 +3072,7 @@
             this.puzzleInteraction.reset();
             this.irisShutter.reset();
             this.apertureLight.reset();
+            this.shadowPuzzle.reset();
           }
           this.canvas.focus({ preventScroll: true });
           break;
@@ -2926,7 +3255,17 @@
       this.workshopRenderer.update(deltaSeconds);
       this.puzzleInteraction.update(deltaSeconds);
       this.irisShutter.update(deltaSeconds);
-      this.apertureLight.update(deltaSeconds, this.irisShutter.opening);
+      this.apertureLight.update(
+        deltaSeconds,
+        this.irisShutter.opening,
+        this.irisShutter.shapeDepth
+      );
+      if (this.state === GameState.PLAYING) {
+        const puzzleEvent = this.shadowPuzzle.update(deltaSeconds, this.irisShutter);
+        if (puzzleEvent === 'complete') {
+          this.completeLevel();
+        }
+      }
     }
 
     render() {
@@ -2963,6 +3302,9 @@
       }
       if (irisVisible) {
         this.irisShutter.draw(ctx, this.elapsedSeconds);
+      }
+      if (this.state === GameState.PLAYING) {
+        this.shadowPuzzle.render(ctx, this.irisShutter, this.elapsedSeconds);
       }
     }
 
