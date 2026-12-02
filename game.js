@@ -7,7 +7,8 @@
   const LOW_TIME_WARNING_SECONDS = 15;
   const LEVEL_COMPLETION_SCORE = 100;
   const TIME_BONUS_PER_SECOND = 10;
-  const UNLOCKED_LEVEL_STORAGE_KEY = 'cinder-aperture-unlocked-level';
+  const GAME_PROGRESS_STORAGE_KEY = 'cinder-aperture-progress';
+  const LEGACY_UNLOCKED_LEVEL_STORAGE_KEY = 'cinder-aperture-unlocked-level';
   const AUDIO_ASSETS = Object.freeze({
     ambience: {
       src: 'assets/audio/workshop-ambience.wav',
@@ -3983,6 +3984,9 @@
       this.completionEarned = document.getElementById('completion-earned');
       this.gameOverContent = document.getElementById('game-over-content');
       this.gameOverScore = document.getElementById('game-over-score');
+      this.bestScoreValue = document.getElementById('best-score-value');
+      this.completedLevelsValue = document.getElementById('completed-levels-value');
+      this.resetProgressButton = document.getElementById('reset-progress-button');
       this.particlesToggle = document.getElementById('particles-toggle');
       this.motionToggle = document.getElementById('motion-toggle');
       this.soundToggle = document.getElementById('sound-toggle');
@@ -4017,11 +4021,15 @@
       this.apertureLight = new ApertureLightSystem();
       this.shadowPuzzle = new ShadowPuzzle();
       this.shadowPuzzleRenderer = new ShadowPuzzleRenderer();
-      this.unlockedLevel = this.loadUnlockedLevel(this.shadowPuzzle.levels.length);
+      const savedProgress = this.loadProgress(this.shadowPuzzle.levels.length);
+      this.unlockedLevel = savedProgress.unlockedLevel;
+      this.bestScore = savedProgress.bestScore;
+      this.completedLevels = savedProgress.completedLevels;
       this.startLevelIndex = this.unlockedLevel - 1;
       this.configureCurrentLevel();
       this.timerRemainingSeconds = this.shadowPuzzle.target.timeLimitSeconds;
       this.updatePlayButtonLabel();
+      this.updateProgressSummary();
       this.updateAudioControls();
 
       this.handleResize = this.resizeCanvas.bind(this);
@@ -4185,6 +4193,9 @@
       }
       if (this.settingsButton) {
         this.settingsButton.addEventListener('click', () => this.openPanel(this.settingsPanel));
+      }
+      if (this.resetProgressButton) {
+        this.resetProgressButton.addEventListener('click', () => this.resetProgress());
       }
 
       document.querySelectorAll('[data-close-panel]').forEach((button) => {
@@ -4467,31 +4478,109 @@
       this.transitionTo(GameState.PLAYING);
     }
 
-    loadUnlockedLevel(levelCount) {
+    loadProgress(levelCount) {
+      const defaultProgress = {
+        unlockedLevel: 1,
+        bestScore: 0,
+        completedLevels: [],
+      };
+
       try {
-        const savedLevel = window.localStorage.getItem(UNLOCKED_LEVEL_STORAGE_KEY);
-        if (savedLevel === null) {
-          return 1;
+        const savedProgress = window.localStorage.getItem(GAME_PROGRESS_STORAGE_KEY);
+        if (savedProgress !== null) {
+          const parsedProgress = JSON.parse(savedProgress);
+          if (
+            !parsedProgress ||
+            typeof parsedProgress !== 'object' ||
+            Array.isArray(parsedProgress)
+          ) {
+            console.warn('Saved game progress is invalid; starting with fresh progress.');
+            return defaultProgress;
+          }
+          if (parsedProgress.version !== 1) {
+            console.warn(
+              'Saved game progress has an unsupported version; starting with fresh progress.'
+            );
+            return defaultProgress;
+          }
+
+          const unlockedLevel =
+            Number.isInteger(parsedProgress.unlockedLevel) && parsedProgress.unlockedLevel >= 1
+              ? Math.min(parsedProgress.unlockedLevel, levelCount)
+              : defaultProgress.unlockedLevel;
+          const bestScore =
+            Number.isSafeInteger(parsedProgress.bestScore) && parsedProgress.bestScore >= 0
+              ? parsedProgress.bestScore
+              : defaultProgress.bestScore;
+          const completedLevels = Array.isArray(parsedProgress.completedLevels)
+            ? [
+              ...new Set(
+                parsedProgress.completedLevels.filter(
+                  (level) => Number.isInteger(level) && level >= 1 && level <= levelCount
+                )
+              ),
+            ]
+            : defaultProgress.completedLevels;
+
+          return { unlockedLevel, bestScore, completedLevels };
         }
-        const parsedLevel = Number(savedLevel);
-        return Number.isInteger(parsedLevel) && parsedLevel >= 1
-          ? Math.min(parsedLevel, levelCount)
-          : 1;
+
+        const legacySavedLevel = window.localStorage.getItem(LEGACY_UNLOCKED_LEVEL_STORAGE_KEY);
+        const legacyLevel = legacySavedLevel === null ? 1 : Number(legacySavedLevel);
+        return {
+          ...defaultProgress,
+          unlockedLevel:
+            Number.isInteger(legacyLevel) && legacyLevel >= 1
+              ? Math.min(legacyLevel, levelCount)
+              : defaultProgress.unlockedLevel,
+        };
       } catch (error) {
-        console.warn('Saved level progress could not be loaded:', error);
-        return 1;
+        console.warn('Saved game progress could not be loaded:', error);
+        return defaultProgress;
       }
     }
 
-    saveUnlockedLevel() {
+    saveProgress() {
       try {
         window.localStorage.setItem(
-          UNLOCKED_LEVEL_STORAGE_KEY,
-          String(this.unlockedLevel)
+          GAME_PROGRESS_STORAGE_KEY,
+          JSON.stringify({
+            version: 1,
+            unlockedLevel: this.unlockedLevel,
+            bestScore: this.bestScore,
+            completedLevels: this.completedLevels,
+          })
         );
+        window.localStorage.removeItem(LEGACY_UNLOCKED_LEVEL_STORAGE_KEY);
       } catch (error) {
-        console.warn('Saved level progress could not be stored:', error);
+        console.warn('Saved game progress could not be stored:', error);
       }
+    }
+
+    updateProgressSummary() {
+      if (this.bestScoreValue) {
+        this.bestScoreValue.textContent = this.bestScore.toLocaleString('en-US');
+      }
+      if (this.completedLevelsValue) {
+        this.completedLevelsValue.textContent =
+          `${this.completedLevels.length} / ${this.shadowPuzzle.levels.length}`;
+      }
+    }
+
+    resetProgress() {
+      if (!window.confirm('Reset all saved game progress? This cannot be undone.')) {
+        return;
+      }
+
+      this.unlockedLevel = 1;
+      this.bestScore = 0;
+      this.completedLevels = [];
+      this.startLevelIndex = 0;
+      this.timerDeadline = null;
+      this.saveProgress();
+      this.updatePlayButtonLabel();
+      this.updateProgressSummary();
+      this.resetRun(0);
     }
 
     updatePlayButtonLabel() {
@@ -4547,7 +4636,6 @@
         return;
       }
       this.unlockedLevel = nextUnlockedLevel;
-      this.saveUnlockedLevel();
       this.updatePlayButtonLabel();
     }
 
@@ -4664,10 +4752,7 @@
       const levels = this.shadowPuzzle.levels;
       const levelCount = levels.length;
       const target = this.shadowPuzzle.target;
-      const solvedCount =
-        this.shadowPuzzle.status === 'complete'
-          ? this.shadowPuzzle.levelIndex + 1
-          : this.shadowPuzzle.levelIndex;
+      const solvedCount = this.completedLevels.length;
 
       if (this.hudLevelValue) {
         const currentLevel = Math.min(this.shadowPuzzle.levelIndex + 1, levelCount);
@@ -5184,8 +5269,15 @@
           this.lastTimeBonus =
             Math.floor(this.timerRemainingSeconds) * TIME_BONUS_PER_SECOND;
           this.score += this.lastPuzzleScore + this.lastTimeBonus;
-          this.updateHUD();
           this.unlockNextLevel();
+          const completedLevel = this.shadowPuzzle.levelIndex + 1;
+          if (!this.completedLevels.includes(completedLevel)) {
+            this.completedLevels.push(completedLevel);
+          }
+          this.bestScore = Math.max(this.bestScore, this.score);
+          this.saveProgress();
+          this.updateProgressSummary();
+          this.updateHUD();
           this.completeLevel();
         } else if (this.shadowPuzzle.status !== previousPuzzleStatus) {
           this.updateHUD();
