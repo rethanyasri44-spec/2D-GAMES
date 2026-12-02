@@ -1770,6 +1770,226 @@
   }
 
   /**
+   * Handles selection and activation of the mechanical objects inside the
+   * central puzzle board. Only one object can be selected at a time.
+   */
+  class PuzzleInteraction {
+    constructor() {
+      this.objects = [];
+      this.selectedIndex = -1;
+      this.hoverIndex = -1;
+      this.isPointerInside = false;
+    }
+
+    reset() {
+      this.selectedIndex = -1;
+      this.hoverIndex = -1;
+      this.objects.forEach((object) => {
+        object.activated = false;
+        object.highlight = 0;
+      });
+    }
+
+    syncObjects(layout) {
+      const puzzle = layout.puzzle;
+      const compact = layout.compact;
+      const objectSize = clamp(Math.min(puzzle.width, puzzle.height) * (compact ? 0.16 : 0.14), 42, 72);
+      const boardInset = clamp(puzzle.width * 0.12, 34, 72);
+      const boardLeft = puzzle.x + boardInset;
+      const boardRight = puzzle.x + puzzle.width - boardInset;
+      const boardTop = puzzle.y + boardInset;
+      const boardBottom = puzzle.y + puzzle.height - boardInset;
+      const points = [
+        { x: boardLeft, y: boardTop, label: 'VALVE', type: 'valve' },
+        { x: boardRight, y: boardTop, label: 'GEAR', type: 'gear' },
+        { x: boardLeft, y: boardBottom, label: 'LATCH', type: 'latch' },
+        { x: boardRight, y: boardBottom, label: 'CORE', type: 'core' },
+      ];
+
+      if (this.objects.length !== points.length) {
+        this.reset();
+      }
+
+      this.objects = points.map((point, index) => {
+        const existing = this.objects[index];
+        return {
+          ...point,
+          size: objectSize,
+          activated: existing ? existing.activated : false,
+          highlight: existing ? existing.highlight : 0,
+        };
+      });
+    }
+
+    update(deltaSeconds) {
+      for (let i = 0; i < this.objects.length; i += 1) {
+        const object = this.objects[i];
+        const target =
+          i === this.selectedIndex ? 1 : i === this.hoverIndex ? 0.58 : 0;
+        object.highlight += (target - object.highlight) * Math.min(1, deltaSeconds * 10);
+        if (Math.abs(target - object.highlight) < 0.01) {
+          object.highlight = target;
+        }
+      }
+    }
+
+    hitTest(clientX, clientY, canvas) {
+      const rect = canvas.getBoundingClientRect();
+      const x = (clientX - rect.left) * (canvas.width / rect.width) / (window.devicePixelRatio || 1);
+      const y = (clientY - rect.top) * (canvas.height / rect.height) / (window.devicePixelRatio || 1);
+
+      this.isPointerInside =
+        x >= 0 && y >= 0 && x <= rect.width && y <= rect.height;
+      if (!this.isPointerInside) {
+        this.hoverIndex = -1;
+        return -1;
+      }
+
+      for (let i = this.objects.length - 1; i >= 0; i -= 1) {
+        const object = this.objects[i];
+        const radius = object.size * 0.72;
+        if (
+          x >= object.x - radius &&
+          x <= object.x + radius &&
+          y >= object.y - radius &&
+          y <= object.y + radius
+        ) {
+          this.hoverIndex = i;
+          return i;
+        }
+      }
+
+      this.hoverIndex = -1;
+      return -1;
+    }
+
+    select(index) {
+      if (index < 0 || index >= this.objects.length) {
+        this.selectedIndex = -1;
+        return;
+      }
+      this.selectedIndex = index;
+    }
+
+    activateSelected() {
+      if (this.selectedIndex < 0) {
+        return false;
+      }
+      const object = this.objects[this.selectedIndex];
+      object.activated = !object.activated;
+      return true;
+    }
+
+    navigate(directionX, directionY) {
+      if (this.objects.length === 0) {
+        return;
+      }
+
+      if (this.selectedIndex < 0) {
+        this.selectedIndex = 0;
+        return;
+      }
+
+      const row = Math.floor(this.selectedIndex / 2);
+      const column = this.selectedIndex % 2;
+      const nextRow = clamp(row + directionY, 0, 1);
+      const nextColumn = clamp(column + directionX, 0, 1);
+      this.selectedIndex = nextRow * 2 + nextColumn;
+    }
+
+    render(ctx, time) {
+      ctx.save();
+      for (let i = 0; i < this.objects.length; i += 1) {
+        const object = this.objects[i];
+        const selected = i === this.selectedIndex;
+        const hovered = i === this.hoverIndex;
+        const pulse = 1 + Math.sin(time * 3.2 + i * 1.7) * 0.025;
+        const radius = object.size * 0.5 * pulse;
+        const highlight = object.highlight;
+
+        ctx.save();
+        ctx.translate(object.x, object.y);
+
+        ctx.globalAlpha = 0.75 + highlight * 0.25;
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.58)';
+        ctx.beginPath();
+        ctx.ellipse(5, object.size * 0.48, radius * 0.9, radius * 0.22, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle =
+          selected || hovered
+            ? `rgba(255, 150, 54, ${0.72 + highlight * 0.28})`
+            : 'rgba(223, 139, 83, 0.42)';
+        ctx.lineWidth = selected ? 3 : hovered ? 2 : 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, radius, 0, Math.PI * 2);
+        ctx.fillStyle = object.activated ? PALETTE.copperDark : PALETTE.charcoalMid;
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.shadowColor = selected || hovered ? PALETTE.orangeBright : 'transparent';
+        ctx.shadowBlur = (selected ? 18 : hovered ? 10 : 0) * highlight;
+
+        if (object.type === 'gear') {
+          ctx.strokeStyle = object.activated ? PALETTE.amberGlow : PALETTE.copperLight;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(0, 0, radius * 0.58, 0, Math.PI * 2);
+          ctx.stroke();
+          for (let tooth = 0; tooth < 8; tooth += 1) {
+            const angle = (tooth / 8) * Math.PI * 2 + (object.activated ? time * 0.15 : 0);
+            ctx.fillStyle = PALETTE.copperMid;
+            ctx.save();
+            ctx.rotate(angle);
+            ctx.fillRect(radius * 0.48, -4, radius * 0.28, 8);
+            ctx.restore();
+          }
+        } else if (object.type === 'valve') {
+          ctx.strokeStyle = object.activated ? PALETTE.amberGlow : PALETTE.copperLight;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(-radius * 0.62, 0);
+          ctx.lineTo(radius * 0.62, 0);
+          ctx.moveTo(0, -radius * 0.62);
+          ctx.lineTo(0, radius * 0.62);
+          ctx.stroke();
+          ctx.fillStyle = PALETTE.copperMid;
+          ctx.beginPath();
+          ctx.arc(0, 0, radius * 0.16, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (object.type === 'latch') {
+          ctx.strokeStyle = object.activated ? PALETTE.amberGlow : PALETTE.copperLight;
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(-radius * 0.42, radius * 0.38);
+          ctx.quadraticCurveTo(-radius * 0.5, -radius * 0.1, radius * 0.18, -radius * 0.42);
+          ctx.lineTo(radius * 0.5, -radius * 0.18);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = object.activated ? PALETTE.cinderCore : PALETTE.copperMid;
+          ctx.beginPath();
+          ctx.arc(0, 0, radius * 0.35, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = PALETTE.copperBright;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(0, 0, radius * 0.58, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        ctx.restore();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = selected ? PALETTE.amberGlow : PALETTE.textMuted;
+        ctx.font = `700 ${clamp(object.size * 0.15, 8, 12)}px system-ui, sans-serif`;
+        ctx.fillText(object.label, object.x, object.y + object.size * 0.68);
+      }
+      ctx.restore();
+    }
+  }
+
+  /**
    * Coordinates initialization, responsive canvas sizing, loading screen
    * transitions, and the core animation loop for Cinder Aperture.
    */
@@ -1805,6 +2025,7 @@
       this.animationFrameId = null;
 
       this.workshopRenderer = new WorkshopRenderer();
+      this.puzzleInteraction = new PuzzleInteraction();
 
       this.handleResize = this.resizeCanvas.bind(this);
       this.loop = this.loop.bind(this);
@@ -1830,6 +2051,25 @@
     bindEvents() {
       window.addEventListener('resize', this.handleResize);
       window.addEventListener('keydown', (event) => {
+        if (this.state === GameState.PLAYING) {
+          if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            this.puzzleInteraction.navigate(-1, 0);
+          } else if (event.key === 'ArrowRight') {
+            event.preventDefault();
+            this.puzzleInteraction.navigate(1, 0);
+          } else if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            this.puzzleInteraction.navigate(0, -1);
+          } else if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            this.puzzleInteraction.navigate(0, 1);
+          } else if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            this.puzzleInteraction.activateSelected();
+          }
+        }
+
         if (event.key === 'Escape') {
           if (this.closeOpenPanel()) {
             return;
@@ -1893,6 +2133,36 @@
         this.fullscreenButton.addEventListener('click', () => this.toggleFullscreen());
       }
       document.addEventListener('fullscreenchange', () => this.updateFullscreenLabel());
+
+      this.canvas.addEventListener('pointermove', (event) => {
+        if (this.state !== GameState.PLAYING) {
+          this.puzzleInteraction.hoverIndex = -1;
+          this.canvas.style.cursor = 'default';
+          return;
+        }
+        const index = this.puzzleInteraction.hitTest(event.clientX, event.clientY, this.canvas);
+        this.canvas.style.cursor = index >= 0 ? 'pointer' : 'default';
+      });
+
+      this.canvas.addEventListener('pointerleave', () => {
+        this.puzzleInteraction.hoverIndex = -1;
+        this.puzzleInteraction.isPointerInside = false;
+        this.canvas.style.cursor = 'default';
+      });
+
+      this.canvas.addEventListener('pointerdown', (event) => {
+        if (this.state !== GameState.PLAYING) {
+          return;
+        }
+        const index = this.puzzleInteraction.hitTest(event.clientX, event.clientY, this.canvas);
+        if (index >= 0) {
+          event.preventDefault();
+          this.puzzleInteraction.select(index);
+          this.puzzleInteraction.activateSelected();
+        } else {
+          this.puzzleInteraction.select(-1);
+        }
+      });
 
       if (typeof ResizeObserver !== 'undefined') {
         this.resizeObserver = new ResizeObserver(this.handleResize);
@@ -1999,6 +2269,7 @@
           this.closePausePanel();
           if (previousState === GameState.MENU || previousState === GameState.LOADING) {
             this.elapsedSeconds = 0;
+            this.puzzleInteraction.reset();
           }
           this.canvas.focus({ preventScroll: true });
           break;
@@ -2178,6 +2449,7 @@
       }
       this.elapsedSeconds += deltaSeconds;
       this.workshopRenderer.update(deltaSeconds);
+      this.puzzleInteraction.update(deltaSeconds);
     }
 
     render() {
@@ -2191,6 +2463,11 @@
       }
 
       this.workshopRenderer.render(ctx, width, height, dpr, this.elapsedSeconds);
+      if (this.state === GameState.PLAYING) {
+        const layout = this.workshopRenderer.computeLayout(width, height);
+        this.puzzleInteraction.syncObjects(layout);
+        this.puzzleInteraction.render(ctx, this.elapsedSeconds);
+      }
     }
 
     wait(ms) {
