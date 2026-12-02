@@ -2315,10 +2315,11 @@
 
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `700 ${clamp(radius * 0.105, 7, 10)}px system-ui, sans-serif`;
+      ctx.font = `700 ${clamp(radius * 0.09, 7, 9)}px system-ui, sans-serif`;
       ctx.fillStyle = PALETTE.textMuted;
-      ctx.fillText('DRAG / Q-E TURN  •  W/S SHAPE', cx, cy + radius * 1.11);
-      ctx.fillText('[ / ] SIZE  •  CLICK / O OPEN', cx, cy + radius * 1.24);
+      ctx.fillText('DRAG RINGS / CLICK TO STEP • A/D STEP', cx, cy + radius * 1.07);
+      ctx.fillText('Q/E TURN • W/S SHAPE • [ / ] SIZE', cx, cy + radius * 1.16);
+      ctx.fillText('CLICK / O OPEN', cx, cy + radius * 1.25);
 
       ctx.restore();
     }
@@ -2464,6 +2465,283 @@
     }
   }
 
+  class PuzzleRingSystem {
+    constructor() {
+      this.rings = [
+        { radiusRatio: 0.48, toothCount: 18, ratio: 1, rotation: 0 },
+        { radiusRatio: 0.64, toothCount: 24, ratio: 0, rotation: 0 },
+        { radiusRatio: 0.80, toothCount: 30, ratio: 0, rotation: 0 },
+      ];
+      for (let index = 1; index < this.rings.length; index += 1) {
+        const previous = this.rings[index - 1];
+        this.rings[index].ratio =
+          -previous.ratio * (previous.toothCount / this.rings[index].toothCount);
+      }
+      this.driverRotation = 0;
+      this.targetDriverRotation = 0;
+      this.selectedIndex = -1;
+      this.drag = null;
+    }
+
+    reset() {
+      this.driverRotation = 0;
+      this.targetDriverRotation = 0;
+      this.selectedIndex = -1;
+      this.drag = null;
+      this.syncRingRotations();
+    }
+
+    shortestAngleDelta(angle) {
+      return ((angle + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+    }
+
+    syncRingRotations() {
+      this.rings.forEach((ring) => {
+        ring.rotation = this.driverRotation * ring.ratio;
+      });
+    }
+
+    update(deltaSeconds) {
+      const easing = 1 - Math.exp(-deltaSeconds * 14);
+      this.driverRotation +=
+        this.shortestAngleDelta(this.targetDriverRotation - this.driverRotation) * easing;
+      this.syncRingRotations();
+    }
+
+    hitTest(x, y, shutter) {
+      if (shutter.radius <= 0) {
+        return -1;
+      }
+
+      const distance = Math.hypot(x - shutter.centerX, y - shutter.centerY);
+      const tolerance = shutter.radius * 0.035;
+      for (let index = this.rings.length - 1; index >= 0; index -= 1) {
+        const ringRadius = shutter.radius * this.rings[index].radiusRatio;
+        if (Math.abs(distance - ringRadius) <= tolerance) {
+          return index;
+        }
+      }
+      return -1;
+    }
+
+    beginPointer(x, y, pointerId, shutter) {
+      const ringIndex = this.hitTest(x, y, shutter);
+      if (this.drag || ringIndex < 0) {
+        return false;
+      }
+
+      this.selectedIndex = ringIndex;
+      this.drag = {
+        pointerId,
+        ringIndex,
+        lastPointerAngle: Math.atan2(y - shutter.centerY, x - shutter.centerX),
+        startDriverRotation: this.targetDriverRotation,
+        totalPointerDelta: 0,
+        moved: false,
+      };
+      return true;
+    }
+
+    movePointer(x, y, pointerId, shutter) {
+      if (!this.drag) {
+        return false;
+      }
+      if (this.drag.pointerId !== pointerId) {
+        return true;
+      }
+
+      const pointerAngle = Math.atan2(y - shutter.centerY, x - shutter.centerX);
+      const pointerDelta = this.shortestAngleDelta(pointerAngle - this.drag.lastPointerAngle);
+      this.drag.lastPointerAngle = pointerAngle;
+      this.drag.totalPointerDelta += pointerDelta;
+      if (Math.abs(this.drag.totalPointerDelta) > 0.02) {
+        this.drag.moved = true;
+      }
+      if (Math.abs(pointerDelta) > 0.001) {
+        const ring = this.rings[this.drag.ringIndex];
+        this.targetDriverRotation += pointerDelta / ring.ratio;
+      }
+      return true;
+    }
+
+    stepSelected(direction) {
+      if (this.selectedIndex < 0 || direction === 0) {
+        return false;
+      }
+      const ring = this.rings[this.selectedIndex];
+      this.targetDriverRotation +=
+        (direction * Math.PI * 2) / (ring.toothCount * ring.ratio);
+      return true;
+    }
+
+    endPointer(pointerId) {
+      if (!this.drag || this.drag.pointerId !== pointerId) {
+        return false;
+      }
+      if (!this.drag.moved) {
+        this.targetDriverRotation = this.drag.startDriverRotation;
+        this.stepSelected(1);
+      }
+      this.drag = null;
+      return true;
+    }
+
+    cancelPointer() {
+      this.drag = null;
+    }
+
+    matches(targetDriverRotation) {
+      const targetError = this.shortestAngleDelta(
+        this.targetDriverRotation - targetDriverRotation
+      );
+      const currentError = this.shortestAngleDelta(
+        this.driverRotation - targetDriverRotation
+      );
+      return Math.abs(targetError) <= 0.005 && Math.abs(currentError) <= 0.07;
+    }
+
+    drawMarker(ctx, centerX, centerY, radius, angle, size, color, diamond) {
+      ctx.save();
+      ctx.translate(centerX, centerY);
+      ctx.rotate(angle);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      if (diamond) {
+        ctx.moveTo(0, -radius - size);
+        ctx.lineTo(size * 0.68, -radius);
+        ctx.lineTo(0, -radius + size);
+        ctx.lineTo(-size * 0.68, -radius);
+      } else {
+        ctx.arc(0, -radius, size * 0.62, 0, Math.PI * 2);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawLinkGear(ctx, centerX, centerY, radius, rotation, active) {
+      const toothCount = 8;
+      const toothWidth = (Math.PI * 2 * radius / toothCount) * 0.55;
+
+      ctx.save();
+      ctx.translate(centerX, centerY);
+      ctx.rotate(rotation);
+      ctx.fillStyle = active ? PALETTE.copperBright : PALETTE.copperMid;
+      for (let tooth = 0; tooth < toothCount; tooth += 1) {
+        ctx.save();
+        ctx.rotate((tooth / toothCount) * Math.PI * 2);
+        ctx.fillRect(radius * 0.68, -toothWidth * 0.5, radius * 0.42, toothWidth);
+        ctx.restore();
+      }
+      ctx.fillStyle = PALETTE.charcoalDark;
+      ctx.beginPath();
+      ctx.arc(0, 0, radius * 0.67, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = active ? PALETTE.amberGlow : PALETTE.copperLight;
+      ctx.lineWidth = Math.max(1, radius * 0.12);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    render(ctx, shutter, targetDriverRotation) {
+      if (shutter.radius <= 0) {
+        return;
+      }
+
+      const { centerX, centerY, radius } = shutter;
+      const targetAngles = this.rings.map((ring) => ring.ratio * targetDriverRotation);
+      const linkAngle = 0;
+      const linkPositions = [];
+
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `600 ${clamp(radius * 0.075, 6, 8)}px system-ui, sans-serif`;
+      ctx.fillStyle = PALETTE.textMuted;
+      ctx.fillText('GOLD = TARGET  •  WHITE = POSITION', centerX, centerY + radius * 1.36);
+      ctx.restore();
+
+      for (let index = 0; index < this.rings.length - 1; index += 1) {
+        const inner = this.rings[index];
+        const outer = this.rings[index + 1];
+        const innerRadius = radius * inner.radiusRatio;
+        const outerRadius = radius * outer.radiusRatio;
+        const midpoint = (innerRadius + outerRadius) * 0.5;
+        linkPositions.push({
+          x: centerX + Math.cos(linkAngle) * midpoint,
+          y: centerY + Math.sin(linkAngle) * midpoint,
+          radius: (outerRadius - innerRadius) * 0.43,
+          rotation: -inner.rotation * (inner.toothCount / 8),
+        });
+      }
+
+      for (let index = 0; index < this.rings.length; index += 1) {
+        const ring = this.rings[index];
+        const ringRadius = radius * ring.radiusRatio;
+        const selected = index === this.selectedIndex;
+        const trackWidth = Math.max(1.4, radius * (selected ? 0.025 : 0.018));
+        const targetAngle = targetAngles[index] - Math.PI * 0.5;
+        const positionAngle = ring.rotation - Math.PI * 0.5;
+
+        ctx.save();
+        ctx.strokeStyle = selected ? 'rgba(255, 194, 102, 0.95)' : 'rgba(223, 139, 83, 0.72)';
+        ctx.lineWidth = trackWidth;
+        ctx.beginPath();
+        ctx.arc(centerX, centerY, ringRadius, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = selected ? PALETTE.copperBright : 'rgba(191, 104, 54, 0.76)';
+        ctx.lineWidth = Math.max(1, radius * 0.009);
+        for (let tooth = 0; tooth < ring.toothCount; tooth += 1) {
+          const angle = ring.rotation + (tooth / ring.toothCount) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(
+            centerX + Math.cos(angle) * (ringRadius - radius * 0.022),
+            centerY + Math.sin(angle) * (ringRadius - radius * 0.022)
+          );
+          ctx.lineTo(
+            centerX + Math.cos(angle) * (ringRadius + radius * 0.022),
+            centerY + Math.sin(angle) * (ringRadius + radius * 0.022)
+          );
+          ctx.stroke();
+        }
+
+        this.drawMarker(
+          ctx,
+          centerX,
+          centerY,
+          ringRadius,
+          targetAngle,
+          radius * 0.045,
+          PALETTE.amberGlow,
+          true
+        );
+        this.drawMarker(
+          ctx,
+          centerX,
+          centerY,
+          ringRadius,
+          positionAngle,
+          radius * 0.038,
+          PALETTE.cinderCore,
+          false
+        );
+        ctx.restore();
+      }
+
+      linkPositions.forEach((link) => {
+        this.drawLinkGear(
+          ctx,
+          link.x,
+          link.y,
+          link.radius,
+          link.rotation,
+          this.selectedIndex >= 0
+        );
+      });
+    }
+  }
+
   /**
    * Projects cached furnace glow through the iris and onto the puzzle board.
    * The clipped beam is drawn with a small number of GPU-backed canvas ops.
@@ -2584,10 +2862,28 @@
   class ShadowPuzzle {
     constructor() {
       this.levels = [
-        { name: 'Cinder Bloom', opening: 0.4, rotation: 0, shapeDepth: 0 },
-        { name: 'Ember Star', opening: 0.56, rotation: Math.PI / 12, shapeDepth: 0.5 },
-        { name: 'Anvil Burst', opening: 0.72, rotation: Math.PI / 6, shapeDepth: 1 },
-        { name: 'Ashen Crown', opening: 0.32, rotation: Math.PI / 12, shapeDepth: 0.75 },
+        { name: 'Cinder Bloom', opening: 0.4, rotation: 0, shapeDepth: 0, ringRotation: Math.PI / 9 },
+        {
+          name: 'Ember Star',
+          opening: 0.56,
+          rotation: Math.PI / 12,
+          shapeDepth: 0.5,
+          ringRotation: -2 * Math.PI / 9,
+        },
+        {
+          name: 'Anvil Burst',
+          opening: 0.72,
+          rotation: Math.PI / 6,
+          shapeDepth: 1,
+          ringRotation: Math.PI / 3,
+        },
+        {
+          name: 'Ashen Crown',
+          opening: 0.32,
+          rotation: Math.PI / 12,
+          shapeDepth: 0.75,
+          ringRotation: -Math.PI / 3,
+        },
       ];
       this.reset();
     }
@@ -2609,7 +2905,7 @@
       );
     }
 
-    matches(iris) {
+    matches(iris, puzzleRings) {
       const target = this.target;
       const period = (Math.PI * 2) / iris.bladeCount;
       const rotationTolerance = 0.07;
@@ -2620,16 +2916,17 @@
         Math.abs(iris.targetShapeDepth - target.shapeDepth) <= 0.005 &&
         Math.abs(iris.shapeDepth - target.shapeDepth) <= 0.1 &&
         this.angleError(iris.targetRotation, target.rotation, period) <= 0.005 &&
-        this.angleError(iris.rotation, target.rotation, period) <= rotationTolerance
+        this.angleError(iris.rotation, target.rotation, period) <= rotationTolerance &&
+        puzzleRings.matches(target.ringRotation)
       );
     }
 
-    submit(iris) {
+    submit(iris, puzzleRings) {
       if (this.status === 'success' || this.status === 'complete') {
         return false;
       }
 
-      if (this.matches(iris)) {
+      if (this.matches(iris, puzzleRings)) {
         this.status = 'success';
         this.successTime = 0;
         this.feedbackTime = 0;
@@ -2849,6 +3146,7 @@
       this.puzzleInteraction = new PuzzleInteraction();
       this.irisShutter = new IrisShutter();
       this.shutterGearTrain = new ShutterGearTrain();
+      this.puzzleRings = new PuzzleRingSystem();
       this.apertureLight = new ApertureLightSystem();
       this.shadowPuzzle = new ShadowPuzzle();
 
@@ -2877,7 +3175,11 @@
       window.addEventListener('resize', this.handleResize);
       window.addEventListener('keydown', (event) => {
         if (this.state === GameState.PLAYING && this.shadowPuzzle.status !== 'success') {
-          if (event.key === 'ArrowLeft') {
+          if (event.key.toLowerCase() === 'a' && this.puzzleRings.stepSelected(-1)) {
+            event.preventDefault();
+          } else if (event.key.toLowerCase() === 'd' && this.puzzleRings.stepSelected(1)) {
+            event.preventDefault();
+          } else if (event.key === 'ArrowLeft') {
             event.preventDefault();
             this.irisShutter.isSelected = false;
             this.puzzleInteraction.navigate(-1, 0);
@@ -2998,6 +3300,15 @@
           return;
         }
         const point = this.canvasPoint(event);
+        if (this.puzzleRings.movePointer(point.x, point.y, event.pointerId, this.irisShutter)) {
+          this.canvas.style.cursor = 'grabbing';
+          return;
+        }
+        if (this.puzzleRings.hitTest(point.x, point.y, this.irisShutter) >= 0) {
+          this.irisShutter.isHovered = false;
+          this.canvas.style.cursor = 'grab';
+          return;
+        }
         if (this.irisShutter.movePointer(point.x, point.y, event.pointerId)) {
           this.canvas.style.cursor = 'grabbing';
           return;
@@ -3015,7 +3326,7 @@
       });
 
       this.canvas.addEventListener('pointerleave', () => {
-        if (this.irisShutter.drag) {
+        if (this.irisShutter.drag || this.puzzleRings.drag) {
           return;
         }
         this.irisShutter.isHovered = false;
@@ -3028,7 +3339,7 @@
         if (this.state !== GameState.PLAYING) {
           return;
         }
-        if (event.button !== 0 || this.irisShutter.drag) {
+        if (event.button !== 0 || this.irisShutter.drag || this.puzzleRings.drag) {
           return;
         }
         const point = this.canvasPoint(event);
@@ -3038,6 +3349,13 @@
         if (this.shadowPuzzle.containsCheckButton(point.x, point.y, this.irisShutter)) {
           event.preventDefault();
           this.submitShadowPuzzle();
+          return;
+        }
+        if (this.puzzleRings.beginPointer(point.x, point.y, event.pointerId, this.irisShutter)) {
+          this.irisShutter.isSelected = false;
+          event.preventDefault();
+          this.canvas.setPointerCapture(event.pointerId);
+          this.canvas.style.cursor = 'grabbing';
           return;
         }
         if (this.irisShutter.beginPointer(point.x, point.y, event.pointerId)) {
@@ -3078,6 +3396,13 @@
       );
 
       this.canvas.addEventListener('pointerup', (event) => {
+        if (this.puzzleRings.endPointer(event.pointerId)) {
+          if (this.canvas.hasPointerCapture(event.pointerId)) {
+            this.canvas.releasePointerCapture(event.pointerId);
+          }
+          this.canvas.style.cursor = 'grab';
+          return;
+        }
         if (this.irisShutter.endPointer(event.pointerId)) {
           if (this.canvas.hasPointerCapture(event.pointerId)) {
             this.canvas.releasePointerCapture(event.pointerId);
@@ -3089,6 +3414,7 @@
       });
 
       this.canvas.addEventListener('pointercancel', () => {
+        this.puzzleRings.cancelPointer();
         this.irisShutter.cancelPointer();
         this.canvas.style.cursor = 'default';
       });
@@ -3161,7 +3487,7 @@
     }
 
     submitShadowPuzzle() {
-      return this.shadowPuzzle.submit(this.irisShutter);
+      return this.shadowPuzzle.submit(this.irisShutter, this.puzzleRings);
     }
 
     pauseGame() {
@@ -3213,6 +3539,7 @@
             this.puzzleInteraction.reset();
             this.irisShutter.reset();
             this.shutterGearTrain.reset();
+            this.puzzleRings.reset();
             this.apertureLight.reset();
             this.shadowPuzzle.reset();
           }
@@ -3220,6 +3547,7 @@
           break;
         case GameState.PAUSED:
           this.irisShutter.cancelPointer();
+          this.puzzleRings.cancelPointer();
           if (this.pauseButton) {
             this.pauseButton.hidden = true;
           }
@@ -3398,6 +3726,7 @@
       this.puzzleInteraction.update(deltaSeconds);
       this.irisShutter.update(deltaSeconds);
       this.shutterGearTrain.update(this.irisShutter);
+      this.puzzleRings.update(deltaSeconds);
       this.apertureLight.update(
         deltaSeconds,
         this.irisShutter.opening,
@@ -3445,6 +3774,7 @@
       }
       if (irisVisible) {
         this.irisShutter.draw(ctx, this.elapsedSeconds);
+        this.puzzleRings.render(ctx, this.irisShutter, this.shadowPuzzle.target.ringRotation);
         const gearObject = this.puzzleInteraction.objects.find((object) => object.type === 'gear');
         this.shutterGearTrain.render(
           ctx,
