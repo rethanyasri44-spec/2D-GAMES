@@ -2090,6 +2090,10 @@
       this.rotation += this.shortestAngleDelta(this.targetRotation - this.rotation) * easing;
     }
 
+    getApertureRadius() {
+      return this.radius * (0.1 + this.opening * 0.42);
+    }
+
     draw(ctx, time) {
       if (this.radius <= 0) {
         return;
@@ -2097,7 +2101,7 @@
 
       const { centerX: cx, centerY: cy, radius } = this;
       const outerRadius = radius * 0.91;
-      const innerRadius = radius * (0.1 + this.opening * 0.42);
+      const innerRadius = this.getApertureRadius();
       const sector = (Math.PI * 2) / this.bladeCount;
 
       ctx.save();
@@ -2151,6 +2155,19 @@
       ctx.arc(cx, cy, outerRadius, 0, Math.PI * 2);
       ctx.clip();
 
+      const bladeGradient = ctx.createRadialGradient(
+        cx,
+        cy,
+        innerRadius,
+        cx,
+        cy,
+        outerRadius
+      );
+      bladeGradient.addColorStop(0, '#342a29');
+      bladeGradient.addColorStop(0.38, '#67544d');
+      bladeGradient.addColorStop(0.68, '#392e2d');
+      bladeGradient.addColorStop(1, '#1b1719');
+
       for (let blade = 0; blade < this.bladeCount; blade += 1) {
         const angle = this.rotation + blade * sector;
         const shoulderRadius = innerRadius + (outerRadius - innerRadius) * 0.46;
@@ -2164,19 +2181,6 @@
         const tipRight = point(innerRadius, angle + sector * 0.08);
         const tipLeft = point(innerRadius, angle - sector * 0.12);
         const shoulderLeft = point(shoulderRadius, angle - sector * 0.3);
-
-        const bladeGradient = ctx.createRadialGradient(
-          cx,
-          cy,
-          innerRadius,
-          cx,
-          cy,
-          outerRadius
-        );
-        bladeGradient.addColorStop(0, '#342a29');
-        bladeGradient.addColorStop(0.38, '#67544d');
-        bladeGradient.addColorStop(0.68, '#392e2d');
-        bladeGradient.addColorStop(1, '#1b1719');
 
         ctx.save();
         ctx.shadowColor = 'rgba(0, 0, 0, 0.78)';
@@ -2226,9 +2230,9 @@
         cy,
         Math.max(2, innerRadius)
       );
-      aperture.addColorStop(0, '#080708');
-      aperture.addColorStop(0.72, '#100b0b');
-      aperture.addColorStop(1, 'rgba(255, 106, 26, 0.34)');
+      aperture.addColorStop(0, 'rgba(255, 236, 178, 0.08)');
+      aperture.addColorStop(0.72, 'rgba(255, 166, 65, 0.12)');
+      aperture.addColorStop(1, 'rgba(255, 106, 26, 0.38)');
       ctx.fillStyle = aperture;
       ctx.beginPath();
       ctx.arc(cx, cy, innerRadius, 0, Math.PI * 2);
@@ -2272,6 +2276,123 @@
   }
 
   /**
+   * Projects cached furnace glow through the iris and onto the puzzle board.
+   * The clipped beam is drawn with a small number of GPU-backed canvas ops.
+   */
+  class ApertureLightSystem {
+    constructor() {
+      this.strength = 0;
+      this.beamGradient = null;
+      this.gradientKey = '';
+      this.glowSprite = createSoftSprite(96, [
+        [0, 'rgba(255, 242, 174, 0.9)'],
+        [0.28, 'rgba(255, 191, 74, 0.55)'],
+        [0.66, 'rgba(255, 112, 25, 0.16)'],
+        [1, 'rgba(255, 86, 16, 0)'],
+      ]);
+      this.spillSprite = createSoftSprite(96, [
+        [0, 'rgba(255, 175, 61, 0.56)'],
+        [0.38, 'rgba(255, 112, 27, 0.24)'],
+        [1, 'rgba(255, 82, 12, 0)'],
+      ]);
+    }
+
+    update(deltaSeconds, opening) {
+      const progress = clamp((opening - 0.04) / 0.68, 0, 1);
+      const targetStrength = progress * progress * (3 - 2 * progress);
+      const easing = 1 - Math.exp(-deltaSeconds * 5.5);
+      this.strength += (targetStrength - this.strength) * easing;
+    }
+
+    reset() {
+      this.strength = 0;
+    }
+
+    ensureBeamGradient(ctx, layout, dpr, sourceY, endY) {
+      const key = `${layout.width}x${layout.height}@${dpr}:${sourceY.toFixed(1)}:${endY.toFixed(1)}`;
+      if (this.gradientKey === key && this.beamGradient) {
+        return;
+      }
+
+      const gradient = ctx.createLinearGradient(0, sourceY, 0, Math.max(sourceY + 1, endY));
+      gradient.addColorStop(0, 'rgba(255, 239, 177, 0.12)');
+      gradient.addColorStop(0.3, 'rgba(255, 177, 65, 0.2)');
+      gradient.addColorStop(0.58, 'rgba(255, 119, 27, 0.34)');
+      gradient.addColorStop(0.72, 'rgba(255, 211, 105, 0.26)');
+      gradient.addColorStop(1, 'rgba(255, 99, 17, 0)');
+      this.beamGradient = gradient;
+      this.gradientKey = key;
+    }
+
+    render(ctx, layout, iris, time, dpr, reducedMotion) {
+      if (this.strength <= 0.005 || iris.radius <= 0) {
+        return;
+      }
+
+      const { furnace, width, floorY } = layout;
+      const apertureRadius = iris.getApertureRadius();
+      const sourceY = furnace.mouthBottomY - furnace.mouthHeight * 0.38;
+      const endY = Math.min(floorY - 8, iris.centerY + iris.radius * 2.15);
+      const sourceHalfWidth = furnace.mouthWidth * 0.22;
+      const beamHalfWidth = Math.max(4, apertureRadius * 0.9);
+      const outputHalfWidth = Math.max(12, apertureRadius * 2.05);
+      const flicker = reducedMotion ? 1 : 0.94 + Math.sin(time * 4.8) * 0.045;
+
+      this.ensureBeamGradient(ctx, layout, dpr, sourceY, endY);
+
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = this.strength * flicker;
+
+      ctx.beginPath();
+      ctx.moveTo(furnace.mouthCenterX - sourceHalfWidth, sourceY);
+      ctx.lineTo(furnace.mouthCenterX + sourceHalfWidth, sourceY);
+      ctx.lineTo(iris.centerX + beamHalfWidth, iris.centerY);
+      ctx.lineTo(iris.centerX + outputHalfWidth, endY);
+      ctx.lineTo(iris.centerX - outputHalfWidth, endY);
+      ctx.lineTo(iris.centerX - beamHalfWidth, iris.centerY);
+      ctx.closePath();
+      ctx.clip();
+      ctx.fillStyle = this.beamGradient;
+      ctx.fillRect(0, sourceY, width, Math.max(1, endY - sourceY));
+      ctx.restore();
+
+      const sourceGlow = furnace.mouthWidth * 0.38;
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
+      ctx.globalAlpha = this.strength * flicker * 0.24;
+      ctx.drawImage(
+        this.glowSprite,
+        furnace.mouthCenterX - sourceGlow,
+        sourceY - sourceGlow,
+        sourceGlow * 2,
+        sourceGlow * 2
+      );
+
+      const apertureGlow = Math.max(12, apertureRadius * 2.7);
+      ctx.globalAlpha = this.strength * flicker * 0.58;
+      ctx.drawImage(
+        this.glowSprite,
+        iris.centerX - apertureGlow,
+        iris.centerY - apertureGlow,
+        apertureGlow * 2,
+        apertureGlow * 2
+      );
+
+      const spillRadius = Math.max(20, outputHalfWidth * 1.65);
+      ctx.globalAlpha = this.strength * flicker * 0.42;
+      ctx.drawImage(
+        this.spillSprite,
+        iris.centerX - spillRadius,
+        endY - spillRadius,
+        spillRadius * 2,
+        spillRadius * 2
+      );
+      ctx.restore();
+    }
+  }
+
+  /**
    * Coordinates initialization, responsive canvas sizing, loading screen
    * transitions, and the core animation loop for Cinder Aperture.
    */
@@ -2309,6 +2430,7 @@
       this.workshopRenderer = new WorkshopRenderer();
       this.puzzleInteraction = new PuzzleInteraction();
       this.irisShutter = new IrisShutter();
+      this.apertureLight = new ApertureLightSystem();
 
       this.handleResize = this.resizeCanvas.bind(this);
       this.loop = this.loop.bind(this);
@@ -2621,6 +2743,7 @@
             this.elapsedSeconds = 0;
             this.puzzleInteraction.reset();
             this.irisShutter.reset();
+            this.apertureLight.reset();
           }
           this.canvas.focus({ preventScroll: true });
           break;
@@ -2803,6 +2926,7 @@
       this.workshopRenderer.update(deltaSeconds);
       this.puzzleInteraction.update(deltaSeconds);
       this.irisShutter.update(deltaSeconds);
+      this.apertureLight.update(deltaSeconds, this.irisShutter.opening);
     }
 
     render() {
@@ -2817,17 +2941,27 @@
 
       this.workshopRenderer.render(ctx, width, height, dpr, this.elapsedSeconds);
       const layout = this.workshopRenderer.computeLayout(width, height);
+      const irisVisible =
+        this.state === GameState.PLAYING ||
+        this.state === GameState.PAUSED ||
+        this.state === GameState.LEVEL_COMPLETE ||
+        this.state === GameState.GAME_OVER;
+      if (irisVisible) {
+        this.irisShutter.syncLayout(layout);
+        this.apertureLight.render(
+          ctx,
+          layout,
+          this.irisShutter,
+          this.elapsedSeconds,
+          dpr,
+          this.workshopRenderer.reducedMotion
+        );
+      }
       if (this.state === GameState.PLAYING) {
         this.puzzleInteraction.syncObjects(layout);
         this.puzzleInteraction.render(ctx, this.elapsedSeconds);
       }
-      if (
-        this.state === GameState.PLAYING ||
-        this.state === GameState.PAUSED ||
-        this.state === GameState.LEVEL_COMPLETE ||
-        this.state === GameState.GAME_OVER
-      ) {
-        this.irisShutter.syncLayout(layout);
+      if (irisVisible) {
         this.irisShutter.draw(ctx, this.elapsedSeconds);
       }
     }
