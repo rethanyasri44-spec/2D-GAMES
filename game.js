@@ -2325,6 +2325,146 @@
   }
 
   /**
+   * A three-wheel pinion train meshed to the shutter's rotating rim.
+   * The rim and wheel tooth counts determine each wheel's direction and speed.
+   */
+  class ShutterGearTrain {
+    constructor() {
+      this.wheels = [
+        { radiusRatio: 0.15, toothCount: 12, rotation: 0 },
+        { radiusRatio: 0.10, toothCount: 8, rotation: 0 },
+        { radiusRatio: 0.075, toothCount: 6, rotation: 0 },
+      ];
+      this.rimToothCount = 72;
+    }
+
+    reset() {
+      this.wheels.forEach((wheel) => {
+        wheel.rotation = 0;
+      });
+    }
+
+    update(shutter) {
+      if (shutter.radius <= 0) {
+        return;
+      }
+
+      const shutterRotation = shutter.rotation;
+      this.wheels[0].rotation =
+        -shutterRotation * (this.rimToothCount / this.wheels[0].toothCount);
+      for (let index = 1; index < this.wheels.length; index += 1) {
+        const previous = this.wheels[index - 1];
+        const wheel = this.wheels[index];
+        wheel.rotation = -previous.rotation * (previous.toothCount / wheel.toothCount);
+      }
+    }
+
+    render(ctx, shutter, gearActivated) {
+      if (shutter.radius <= 0) {
+        return;
+      }
+
+      const { centerX, centerY, radius } = shutter;
+      const rimPitchRadius = radius * 0.9;
+      const rimAngle = -0.38;
+      const directionX = Math.cos(rimAngle);
+      const directionY = Math.sin(rimAngle);
+      const centers = [];
+      let pitchDistance = rimPitchRadius;
+
+      for (const wheel of this.wheels) {
+        const wheelRadius = radius * wheel.radiusRatio;
+        pitchDistance += wheelRadius;
+        centers.push({
+          x: centerX + directionX * pitchDistance,
+          y: centerY + directionY * pitchDistance,
+          radius: wheelRadius,
+        });
+        pitchDistance += wheelRadius;
+      }
+
+      ctx.save();
+      ctx.translate(centerX, centerY);
+      ctx.rotate(shutter.rotation);
+      for (let tooth = 0; tooth < this.rimToothCount; tooth += 1) {
+        ctx.save();
+        ctx.rotate((tooth / this.rimToothCount) * Math.PI * 2);
+        ctx.fillStyle = gearActivated ? PALETTE.copperBright : PALETTE.copperMid;
+        ctx.fillRect(
+          rimPitchRadius - radius * 0.012,
+          -radius * 0.024,
+          radius * 0.048,
+          radius * 0.048
+        );
+        ctx.restore();
+      }
+      ctx.restore();
+
+      for (let index = 0; index < this.wheels.length; index += 1) {
+        const wheel = this.wheels[index];
+        const point = centers[index];
+        const wheelRadius = point.radius;
+        const toothWidth = (Math.PI * 2 * wheelRadius / wheel.toothCount) * 0.62;
+
+        ctx.save();
+        ctx.translate(point.x, point.y);
+        ctx.rotate(wheel.rotation);
+
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+        ctx.beginPath();
+        ctx.arc(2, 3, wheelRadius * 1.08, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = gearActivated ? PALETTE.copperMid : PALETTE.charcoalRim;
+        for (let tooth = 0; tooth < wheel.toothCount; tooth += 1) {
+          ctx.save();
+          ctx.rotate((tooth / wheel.toothCount) * Math.PI * 2);
+          ctx.fillRect(
+            wheelRadius * 0.78,
+            -toothWidth * 0.5,
+            wheelRadius * 0.3,
+            toothWidth
+          );
+          ctx.restore();
+        }
+
+        const face = ctx.createRadialGradient(
+          -wheelRadius * 0.3,
+          -wheelRadius * 0.35,
+          1,
+          0,
+          0,
+          wheelRadius
+        );
+        face.addColorStop(0, PALETTE.copperBright);
+        face.addColorStop(0.42, PALETTE.copperMid);
+        face.addColorStop(1, PALETTE.charcoalDark);
+        ctx.fillStyle = face;
+        ctx.beginPath();
+        ctx.arc(0, 0, wheelRadius * 0.79, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = gearActivated ? PALETTE.amberGlow : PALETTE.copperLight;
+        ctx.lineWidth = Math.max(1, radius * 0.012);
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(30, 20, 17, 0.8)';
+        ctx.lineWidth = Math.max(1, wheelRadius * 0.1);
+        for (let spoke = 0; spoke < 4; spoke += 1) {
+          ctx.save();
+          ctx.rotate((spoke / 4) * Math.PI * 2);
+          ctx.beginPath();
+          ctx.moveTo(wheelRadius * 0.2, 0);
+          ctx.lineTo(wheelRadius * 0.68, 0);
+          ctx.stroke();
+          ctx.restore();
+        }
+        drawRivet(ctx, 0, 0, Math.max(1.5, wheelRadius * 0.16), PALETTE.copperBright);
+        ctx.restore();
+      }
+    }
+  }
+
+  /**
    * Projects cached furnace glow through the iris and onto the puzzle board.
    * The clipped beam is drawn with a small number of GPU-backed canvas ops.
    */
@@ -2708,6 +2848,7 @@
       this.workshopRenderer = new WorkshopRenderer();
       this.puzzleInteraction = new PuzzleInteraction();
       this.irisShutter = new IrisShutter();
+      this.shutterGearTrain = new ShutterGearTrain();
       this.apertureLight = new ApertureLightSystem();
       this.shadowPuzzle = new ShadowPuzzle();
 
@@ -3071,6 +3212,7 @@
             this.elapsedSeconds = 0;
             this.puzzleInteraction.reset();
             this.irisShutter.reset();
+            this.shutterGearTrain.reset();
             this.apertureLight.reset();
             this.shadowPuzzle.reset();
           }
@@ -3255,6 +3397,7 @@
       this.workshopRenderer.update(deltaSeconds);
       this.puzzleInteraction.update(deltaSeconds);
       this.irisShutter.update(deltaSeconds);
+      this.shutterGearTrain.update(this.irisShutter);
       this.apertureLight.update(
         deltaSeconds,
         this.irisShutter.opening,
@@ -3302,6 +3445,12 @@
       }
       if (irisVisible) {
         this.irisShutter.draw(ctx, this.elapsedSeconds);
+        const gearObject = this.puzzleInteraction.objects.find((object) => object.type === 'gear');
+        this.shutterGearTrain.render(
+          ctx,
+          this.irisShutter,
+          Boolean(gearObject && gearObject.activated)
+        );
       }
       if (this.state === GameState.PLAYING) {
         this.shadowPuzzle.render(ctx, this.irisShutter, this.elapsedSeconds);
