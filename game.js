@@ -5,6 +5,8 @@
   const MAX_DEVICE_PIXEL_RATIO = 2;
   const FIRST_LEVEL_TIME_LIMIT_SECONDS = 120;
   const LOW_TIME_WARNING_SECONDS = 15;
+  const LEVEL_COMPLETION_SCORE = 100;
+  const TIME_BONUS_PER_SECOND = 10;
   const UNLOCKED_LEVEL_STORAGE_KEY = 'cinder-aperture-unlocked-level';
   const AUDIO_ASSETS = Object.freeze({
     ambience: {
@@ -3767,7 +3769,7 @@
       return false;
     }
 
-    update(deltaSeconds, iris) {
+    update(deltaSeconds) {
       if (this.status === 'incorrect') {
         this.feedbackTime -= deltaSeconds;
         if (this.feedbackTime <= 0) {
@@ -3777,16 +3779,8 @@
       } else if (this.status === 'success') {
         this.successTime += deltaSeconds;
         if (this.successTime >= 1.8) {
-          if (this.levelIndex >= this.levels.length - 1) {
-            this.status = 'complete';
-            return 'complete';
-          }
-          this.levelIndex += 1;
-          this.status = 'ready';
-          this.lastEvaluation = null;
-          this.feedbackMessage = 'Match the target silhouette and align every ring.';
-          iris.isSelected = false;
-          return 'next';
+          this.status = 'complete';
+          return 'complete';
         }
       }
       return null;
@@ -3978,7 +3972,15 @@
       this.pauseSettingsButton = document.getElementById('pause-settings-button');
       this.pauseMenuButton = document.getElementById('pause-menu-button');
       this.retryButton = document.getElementById('retry-button');
+      this.nextLevelButton = document.getElementById('next-level-button');
       this.outcomeMenuButton = document.getElementById('outcome-menu-button');
+      this.completionContent = document.getElementById('completion-content');
+      this.completionMessage = document.getElementById('completion-message');
+      this.completionSilhouette = document.getElementById('completion-silhouette');
+      this.completionPuzzleScore = document.getElementById('completion-puzzle-score');
+      this.completionTimeBonus = document.getElementById('completion-time-bonus');
+      this.completionTimeRemaining = document.getElementById('completion-time-remaining');
+      this.completionEarned = document.getElementById('completion-earned');
       this.particlesToggle = document.getElementById('particles-toggle');
       this.motionToggle = document.getElementById('motion-toggle');
       this.soundToggle = document.getElementById('sound-toggle');
@@ -3999,6 +4001,8 @@
       this.lastTimestamp = 0;
       this.elapsedSeconds = 0;
       this.score = 0;
+      this.lastPuzzleScore = 0;
+      this.lastTimeBonus = 0;
       this.timerRemainingSeconds = FIRST_LEVEL_TIME_LIMIT_SECONDS;
       this.timerDeadline = null;
       this.animationFrameId = null;
@@ -4160,7 +4164,16 @@
         this.pauseMenuButton.addEventListener('click', () => this.returnToMenu());
       }
       if (this.retryButton) {
-        this.retryButton.addEventListener('click', () => this.startGame());
+        this.retryButton.addEventListener('click', () => {
+          if (this.state === GameState.LEVEL_COMPLETE) {
+            this.replayCompletedLevel();
+          } else {
+            this.startGame();
+          }
+        });
+      }
+      if (this.nextLevelButton) {
+        this.nextLevelButton.addEventListener('click', () => this.startNextLevel());
       }
       if (this.outcomeMenuButton) {
         this.outcomeMenuButton.addEventListener('click', () => this.returnToMenu());
@@ -4549,6 +4562,8 @@
       }
 
       this.timerDeadline = null;
+      this.lastPuzzleScore = 0;
+      this.lastTimeBonus = 0;
       this.puzzleInteraction.reset();
       this.shutterGearTrain.reset();
       this.shadowPuzzle.reset(this.shadowPuzzle.levelIndex);
@@ -4569,9 +4584,51 @@
       return true;
     }
 
+    startNextLevel() {
+      if (
+        this.state !== GameState.LEVEL_COMPLETE ||
+        this.shadowPuzzle.levelIndex >= this.shadowPuzzle.levels.length - 1
+      ) {
+        return false;
+      }
+
+      const nextLevelIndex = this.shadowPuzzle.levelIndex + 1;
+      this.shadowPuzzle.reset(nextLevelIndex);
+      this.puzzleInteraction.reset();
+      this.shutterGearTrain.reset();
+      this.configureCurrentLevel();
+      this.timerRemainingSeconds = this.shadowPuzzle.target.timeLimitSeconds;
+      this.lastPuzzleScore = 0;
+      this.lastTimeBonus = 0;
+      this.startLevelIndex = nextLevelIndex;
+      this.updateHUD();
+      this.transitionTo(GameState.PLAYING);
+      return true;
+    }
+
+    replayCompletedLevel() {
+      if (this.state !== GameState.LEVEL_COMPLETE) {
+        return false;
+      }
+
+      const currentLevelIndex = this.shadowPuzzle.levelIndex;
+      this.shadowPuzzle.reset(currentLevelIndex);
+      this.puzzleInteraction.reset();
+      this.shutterGearTrain.reset();
+      this.configureCurrentLevel();
+      this.timerRemainingSeconds = this.shadowPuzzle.target.timeLimitSeconds;
+      this.lastPuzzleScore = 0;
+      this.lastTimeBonus = 0;
+      this.updateHUD();
+      this.transitionTo(GameState.PLAYING);
+      return true;
+    }
+
     resetRun(levelIndex = this.startLevelIndex) {
       this.elapsedSeconds = 0;
       this.score = 0;
+      this.lastPuzzleScore = 0;
+      this.lastTimeBonus = 0;
       this.puzzleInteraction.reset();
       this.shutterGearTrain.reset();
       this.shadowPuzzle.reset(levelIndex);
@@ -4586,7 +4643,9 @@
       const levelCount = levels.length;
       const target = this.shadowPuzzle.target;
       const solvedCount =
-        this.shadowPuzzle.status === 'complete' ? levelCount : this.shadowPuzzle.levelIndex;
+        this.shadowPuzzle.status === 'complete'
+          ? this.shadowPuzzle.levelIndex + 1
+          : this.shadowPuzzle.levelIndex;
 
       if (this.hudLevelValue) {
         const currentLevel = Math.min(this.shadowPuzzle.levelIndex + 1, levelCount);
@@ -4599,7 +4658,9 @@
           this.shadowPuzzle.status === 'incorrect'
             ? this.shadowPuzzle.feedbackMessage
             : this.shadowPuzzle.status === 'complete'
-              ? 'All forge patterns aligned'
+              ? this.shadowPuzzle.levelIndex === levelCount - 1
+                ? 'All forge patterns aligned.'
+                : 'Puzzle solved! Ready for the next level.'
               : `Match the ${target.targetSilhouette} silhouette and align rings`;
         this.hudObjectiveValue.textContent = objective;
       }
@@ -4695,7 +4756,6 @@
         );
         this.timerDeadline = null;
         this.renderCountdown();
-        this.unlockNextLevel();
       } else if (this.shadowPuzzle.status === 'incorrect') {
         this.audio.playEffect('failure');
       }
@@ -4761,7 +4821,10 @@
           this.hideMenu();
           this.closeOutcomePanel();
           this.closePausePanel();
-          if (previousState !== GameState.PAUSED) {
+          if (
+            previousState !== GameState.PAUSED &&
+            previousState !== GameState.LEVEL_COMPLETE
+          ) {
             this.resetRun();
           }
           this.timerDeadline = Date.now() + this.timerRemainingSeconds * 1000;
@@ -4850,17 +4913,108 @@
       const title = document.getElementById('outcome-title');
       const eyebrow = document.getElementById('outcome-eyebrow');
       const retryLabel = this.retryButton ? this.retryButton.querySelector('span') : null;
+      const completed = outcome === GameState.LEVEL_COMPLETE;
+      const hasNextLevel =
+        this.shadowPuzzle.levelIndex < this.shadowPuzzle.levels.length - 1;
       if (title) {
-        title.textContent = outcome === GameState.LEVEL_COMPLETE ? 'Level Complete' : 'Game Over';
+        title.textContent = completed ? 'Puzzle Solved!' : 'Time Ran Out';
       }
       if (eyebrow) {
-        eyebrow.textContent =
-          outcome === GameState.LEVEL_COMPLETE ? 'The aperture is open' : 'The forge has faded';
+        eyebrow.textContent = completed ? 'The pattern is forged' : 'The forge has faded';
       }
       if (retryLabel) {
-        retryLabel.textContent = outcome === GameState.LEVEL_COMPLETE ? 'Next Level' : 'Try Again';
+        retryLabel.textContent = completed ? 'Replay Level' : 'Try Again';
+      }
+      if (this.nextLevelButton) {
+        this.nextLevelButton.hidden = !completed || !hasNextLevel;
+      }
+      if (this.completionContent) {
+        this.completionContent.hidden = !completed;
+      }
+      if (this.outcomePanel) {
+        this.outcomePanel.classList.toggle('is-completion', completed);
+      }
+      if (completed) {
+        const remainingSeconds = Math.floor(this.timerRemainingSeconds);
+        const minutes = Math.floor(remainingSeconds / 60);
+        const seconds = remainingSeconds % 60;
+        if (this.completionMessage) {
+          this.completionMessage.textContent =
+            hasNextLevel
+              ? `${this.shadowPuzzle.target.targetSilhouette} aligned. The forge is yours.`
+              : 'Every pattern forged. The forge is yours.';
+        }
+        if (this.completionPuzzleScore) {
+          this.completionPuzzleScore.textContent =
+            `+${this.lastPuzzleScore.toLocaleString('en-US')}`;
+        }
+        if (this.completionTimeBonus) {
+          this.completionTimeBonus.textContent =
+            `+${this.lastTimeBonus.toLocaleString('en-US')}`;
+        }
+        if (this.completionTimeRemaining) {
+          this.completionTimeRemaining.textContent =
+            `${minutes}:${String(seconds).padStart(2, '0')} remaining`;
+        }
+        if (this.completionEarned) {
+          this.completionEarned.textContent =
+            `+${(this.lastPuzzleScore + this.lastTimeBonus).toLocaleString('en-US')}`;
+        }
+        this.renderCompletionSilhouette();
       }
       this.openPanel(this.outcomePanel);
+    }
+
+    renderCompletionSilhouette() {
+      if (!this.completionSilhouette) {
+        return;
+      }
+      const ctx = this.completionSilhouette.getContext('2d');
+      if (!ctx) {
+        return;
+      }
+      const target = this.shadowPuzzle.target;
+      const aperture = target.apertureConfiguration;
+      const center = this.completionSilhouette.width * 0.5;
+      const radius = this.completionSilhouette.width * 0.34;
+      const silhouetteRadius = radius * (0.28 + aperture.opening * 0.58);
+
+      ctx.clearRect(
+        0,
+        0,
+        this.completionSilhouette.width,
+        this.completionSilhouette.height
+      );
+      ctx.save();
+      ctx.shadowColor = PALETTE.amberGlow;
+      ctx.shadowBlur = 20;
+      traceSilhouettePath(
+        ctx,
+        center,
+        center,
+        silhouetteRadius,
+        target.bladeCount,
+        aperture.rotation,
+        aperture.shapeDepth
+      );
+      const glow = ctx.createRadialGradient(
+        center - silhouetteRadius * 0.3,
+        center - silhouetteRadius * 0.3,
+        1,
+        center,
+        center,
+        silhouetteRadius
+      );
+      glow.addColorStop(0, 'rgba(255, 242, 194, 0.92)');
+      glow.addColorStop(0.55, 'rgba(255, 170, 72, 0.78)');
+      glow.addColorStop(1, 'rgba(255, 106, 26, 0.38)');
+      ctx.fillStyle = glow;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(255, 230, 171, 0.96)';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.restore();
     }
 
     closePanel(panel) {
@@ -4993,18 +5147,15 @@
       );
       if (this.state === GameState.PLAYING) {
         const previousPuzzleStatus = this.shadowPuzzle.status;
-        const puzzleEvent = this.shadowPuzzle.update(deltaSeconds, this.irisShutter);
+        const puzzleEvent = this.shadowPuzzle.update(deltaSeconds);
         if (puzzleEvent === 'complete') {
-          this.score += 100;
+          this.lastPuzzleScore = LEVEL_COMPLETION_SCORE;
+          this.lastTimeBonus =
+            Math.floor(this.timerRemainingSeconds) * TIME_BONUS_PER_SECOND;
+          this.score += this.lastPuzzleScore + this.lastTimeBonus;
           this.updateHUD();
+          this.unlockNextLevel();
           this.completeLevel();
-        } else if (puzzleEvent === 'next') {
-          this.score += 100;
-          this.configureCurrentLevel();
-          this.timerRemainingSeconds = this.shadowPuzzle.target.timeLimitSeconds;
-          this.timerDeadline = Date.now() + this.timerRemainingSeconds * 1000;
-          this.renderCountdown();
-          this.updateHUD();
         } else if (this.shadowPuzzle.status !== previousPuzzleStatus) {
           this.updateHUD();
         }

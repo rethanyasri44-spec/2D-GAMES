@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cinder Aperture</title>
-  <link rel="stylesheet" href="style.css?v=pause-settings1" />
+  <link rel="stylesheet" href="style.css?v=completion2" />
 </head>
 <body>
   <main id="game-container">
@@ -211,9 +211,34 @@
       <div class="info-card">
         <p id="outcome-eyebrow" class="menu-eyebrow">Forge result</p>
         <h2 id="outcome-title">Level Complete</h2>
+        <div id="completion-content" class="completion-content" hidden>
+          <div class="completion-emblem" aria-hidden="true">
+            <span class="completion-halo"></span>
+            <canvas id="completion-silhouette" width="180" height="180"></canvas>
+          </div>
+          <p id="completion-message" class="completion-message">The pattern is forged.</p>
+          <div class="completion-stats" aria-label="Completion score">
+            <div class="completion-stat">
+              <span>Puzzle score</span>
+              <strong id="completion-puzzle-score">+100</strong>
+            </div>
+            <div class="completion-stat">
+              <span>Remaining time bonus</span>
+              <strong id="completion-time-bonus">+0</strong>
+              <small id="completion-time-remaining">0:00 remaining</small>
+            </div>
+            <div class="completion-stat completion-stat-total">
+              <span>Score earned</span>
+              <strong id="completion-earned">+100</strong>
+            </div>
+          </div>
+        </div>
         <nav class="menu-actions" aria-label="Outcome menu">
-          <button id="retry-button" class="menu-button menu-button-primary" type="button">
-            <span>Play Again</span>
+          <button id="next-level-button" class="menu-button menu-button-primary" type="button" hidden>
+            <span>Next Level</span>
+          </button>
+          <button id="retry-button" class="menu-button" type="button">
+            <span>Replay Level</span>
           </button>
           <button id="outcome-menu-button" class="menu-button" type="button">
             <span>Main Menu</span>
@@ -223,6 +248,6 @@
     </section>
   </main>
 
-  <script defer src="game.js?v=pause-settings1"></script>
+  <script defer src="game.js?v=completion2"></script>
 </body>
 </html>
