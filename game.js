@@ -6,6 +6,7 @@
 
   const GameState = Object.freeze({
     LOADING: 'loading',
+    MENU: 'menu',
     READY: 'ready',
   });
 
@@ -265,6 +266,8 @@
     constructor() {
       this.embers = new EmberParticleSystem(44);
       this.smoke = new SmokeParticleSystem(20);
+      this.particlesEnabled = true;
+      this.reducedMotion = false;
       this.staticCache = {
         canvas: document.createElement('canvas'),
         key: '',
@@ -272,8 +275,10 @@
     }
 
     update(deltaSeconds) {
-      this.embers.update(deltaSeconds);
-      this.smoke.update(deltaSeconds);
+      if (this.particlesEnabled) {
+        this.embers.update(deltaSeconds);
+        this.smoke.update(deltaSeconds);
+      }
     }
 
     /**
@@ -379,13 +384,14 @@
       const layout = this.computeLayout(width, height);
       this.ensureStaticBackground(layout, dpr);
 
-      const bellowsCycle = Math.sin(elapsedSeconds * 1.15);
+      const bellowsCycle = this.reducedMotion ? 0.5 : Math.sin(elapsedSeconds * 1.15);
       const bellowsCompression = (bellowsCycle + 1) * 0.5;
-      const flicker =
-        0.91 +
-        Math.sin(elapsedSeconds * 5.2) * 0.045 +
-        Math.sin(elapsedSeconds * 11.7) * 0.03 +
-        bellowsCompression * 0.04;
+      const flicker = this.reducedMotion
+        ? 0.94
+        : 0.91 +
+          Math.sin(elapsedSeconds * 5.2) * 0.045 +
+          Math.sin(elapsedSeconds * 11.7) * 0.03 +
+          bellowsCompression * 0.04;
 
       // Blit cached static stone walls, brick floor, beams, wall props, and furnace shell.
       ctx.drawImage(this.staticCache.canvas, 0, 0, width, height);
@@ -396,8 +402,10 @@
       this.renderFurnaceFire(ctx, layout, elapsedSeconds, flicker);
 
       // Dynamic Layer 3: Subtle rising smoke wisps and small glowing embers.
-      this.smoke.render(ctx, layout.furnace, elapsedSeconds);
-      this.embers.render(ctx, layout.furnace, layout, elapsedSeconds);
+      if (this.particlesEnabled) {
+        this.smoke.render(ctx, layout.furnace, elapsedSeconds);
+        this.embers.render(ctx, layout.furnace, layout, elapsedSeconds);
+      }
 
       // Dynamic Layer 4: Foreground workshop equipment, central puzzle area, and vignette.
       this.renderForegroundEquipment(ctx, layout, elapsedSeconds, flicker);
@@ -1770,6 +1778,15 @@
       this.loadingScreen = document.getElementById('loading-screen');
       this.loadingBarFill = document.getElementById('loading-bar-fill');
       this.loadingStatus = document.getElementById('loading-status');
+      this.mainMenu = document.getElementById('main-menu');
+      this.howPanel = document.getElementById('how-panel');
+      this.settingsPanel = document.getElementById('settings-panel');
+      this.playButton = document.getElementById('play-button');
+      this.howButton = document.getElementById('how-button');
+      this.settingsButton = document.getElementById('settings-button');
+      this.particlesToggle = document.getElementById('particles-toggle');
+      this.motionToggle = document.getElementById('motion-toggle');
+      this.fullscreenButton = document.getElementById('fullscreen-button');
 
       this.state = GameState.LOADING;
       this.viewport = { width: 0, height: 0, dpr: 1 };
@@ -1802,6 +1819,41 @@
 
     bindEvents() {
       window.addEventListener('resize', this.handleResize);
+      window.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+          this.closeOpenPanel();
+        }
+      });
+
+      if (this.playButton) {
+        this.playButton.addEventListener('click', () => this.startGame());
+      }
+      if (this.howButton) {
+        this.howButton.addEventListener('click', () => this.openPanel(this.howPanel));
+      }
+      if (this.settingsButton) {
+        this.settingsButton.addEventListener('click', () => this.openPanel(this.settingsPanel));
+      }
+
+      document.querySelectorAll('[data-close-panel]').forEach((button) => {
+        button.addEventListener('click', () => this.closeOpenPanel());
+      });
+
+      if (this.particlesToggle) {
+        this.particlesToggle.addEventListener('change', () => {
+          this.workshopRenderer.particlesEnabled = this.particlesToggle.checked;
+        });
+      }
+      if (this.motionToggle) {
+        this.motionToggle.addEventListener('change', () => {
+          this.workshopRenderer.reducedMotion = this.motionToggle.checked;
+          document.body.classList.toggle('reduced-motion', this.motionToggle.checked);
+        });
+      }
+      if (this.fullscreenButton) {
+        this.fullscreenButton.addEventListener('click', () => this.toggleFullscreen());
+      }
+      document.addEventListener('fullscreenchange', () => this.updateFullscreenLabel());
 
       if (typeof ResizeObserver !== 'undefined') {
         this.resizeObserver = new ResizeObserver(this.handleResize);
@@ -1858,10 +1910,73 @@
       }
     }
 
-    finishLoading() {
+    startGame() {
+      this.closeOpenPanel();
       this.state = GameState.READY;
+      this.canvas.dataset.gameState = 'ready';
+      if (this.mainMenu) {
+        this.mainMenu.classList.remove('is-active');
+        this.mainMenu.setAttribute('aria-hidden', 'true');
+      }
+      if (this.canvas) {
+        this.canvas.focus({ preventScroll: true });
+      }
+    }
+
+    openPanel(panel) {
+      if (!panel) {
+        return;
+      }
+      this.closeOpenPanel(panel);
+      panel.hidden = false;
+      requestAnimationFrame(() => panel.classList.add('is-open'));
+    }
+
+    closeOpenPanel(excludePanel = null) {
+      for (const panel of [this.howPanel, this.settingsPanel]) {
+        if (!panel || panel === excludePanel) {
+          continue;
+        }
+        panel.classList.remove('is-open');
+        window.setTimeout(() => {
+          if (!panel.classList.contains('is-open')) {
+            panel.hidden = true;
+          }
+        }, 260);
+      }
+    }
+
+    async toggleFullscreen() {
+      try {
+        if (!document.fullscreenElement) {
+          await this.container.requestFullscreen();
+        } else {
+          await document.exitFullscreen();
+        }
+      } catch (error) {
+        console.warn('Fullscreen mode could not be changed:', error);
+      }
+    }
+
+    updateFullscreenLabel() {
+      if (!this.fullscreenButton) {
+        return;
+      }
+      const label = this.fullscreenButton.querySelector('span');
+      if (label) {
+        label.textContent = document.fullscreenElement ? 'Exit Fullscreen' : 'Enter Fullscreen';
+      }
+    }
+
+    finishLoading() {
+      this.state = GameState.MENU;
+      this.canvas.dataset.gameState = 'menu';
       if (this.loadingScreen) {
         this.loadingScreen.classList.add('is-hidden');
+      }
+      if (this.mainMenu) {
+        this.mainMenu.classList.add('is-active');
+        this.mainMenu.removeAttribute('aria-hidden');
       }
     }
 
@@ -1893,9 +2008,11 @@
       const ctx = this.ctx;
 
       if (this.state !== GameState.READY) {
-        ctx.fillStyle = PALETTE.charcoalDeep;
-        ctx.fillRect(0, 0, width, height);
-        return;
+        if (this.state === GameState.LOADING) {
+          ctx.fillStyle = PALETTE.charcoalDeep;
+          ctx.fillRect(0, 0, width, height);
+          return;
+        }
       }
 
       this.workshopRenderer.render(ctx, width, height, dpr, this.elapsedSeconds);

@@ -4,11 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cinder Aperture</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=menu1" />
 </head>
 <body>
   <main id="game-container">
-    <canvas id="game-canvas" aria-label="Cinder Aperture game canvas"></canvas>
+    <canvas
+      id="game-canvas"
+      aria-label="Cinder Aperture game canvas"
+      tabindex="-1"
+    ></canvas>
 
     <div
       id="loading-screen"
@@ -30,8 +34,78 @@
 
       <p id="loading-status" class="loading-status">Initializing...</p>
     </div>
+
+    <section id="main-menu" class="menu-screen" aria-label="Main menu">
+      <div class="menu-panel">
+        <p class="menu-eyebrow">The forge awaits</p>
+        <h1 class="menu-title">Cinder Aperture</h1>
+        <div class="menu-divider" aria-hidden="true">
+          <span></span>
+        </div>
+
+        <nav class="menu-actions" aria-label="Game menu">
+          <button id="play-button" class="menu-button menu-button-primary" type="button">
+            <span class="button-rune" aria-hidden="true"></span>
+            <span>Play Game</span>
+          </button>
+          <button id="how-button" class="menu-button" type="button">
+            <span class="button-rune" aria-hidden="true"></span>
+            <span>How to Play</span>
+          </button>
+          <button id="settings-button" class="menu-button" type="button">
+            <span class="button-rune" aria-hidden="true"></span>
+            <span>Settings</span>
+          </button>
+        </nav>
+      </div>
+    </section>
+
+    <section id="how-panel" class="info-panel" role="dialog" aria-modal="true" aria-labelledby="how-title" hidden>
+      <div class="info-card">
+        <p class="menu-eyebrow">Field Manual</p>
+        <h2 id="how-title">How to Play</h2>
+        <div class="how-steps">
+          <p><span>1</span> Read the forged puzzle at the center of the workshop.</p>
+          <p><span>2</span> Study the cinder patterns and align each aperture.</p>
+          <p><span>3</span> Keep the forge burning until the mechanism opens.</p>
+        </div>
+        <button class="menu-button panel-close" type="button" data-close-panel>
+          <span>Back to Menu</span>
+        </button>
+      </div>
+    </section>
+
+    <section id="settings-panel" class="info-panel" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+      <div class="info-card">
+        <p class="menu-eyebrow">Forge Controls</p>
+        <h2 id="settings-title">Settings</h2>
+
+        <label class="setting-row" for="particles-toggle">
+          <span>
+            <strong>Ambient particles</strong>
+            <small>Smoke and drifting embers</small>
+          </span>
+          <input id="particles-toggle" type="checkbox" checked />
+        </label>
+
+        <label class="setting-row" for="motion-toggle">
+          <span>
+            <strong>Reduced motion</strong>
+            <small>Minimize animated effects</small>
+          </span>
+          <input id="motion-toggle" type="checkbox" />
+        </label>
+
+        <button id="fullscreen-button" class="menu-button" type="button">
+          <span>Enter Fullscreen</span>
+        </button>
+        <button class="menu-button panel-close" type="button" data-close-panel>
+          <span>Back to Menu</span>
+        </button>
+      </div>
+    </section>
   </main>
 
-  <script defer src="game.js"></script>
+  <script defer src="game.js?v=menu1"></script>
 </body>
 </html>
