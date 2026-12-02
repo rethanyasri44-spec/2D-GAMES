@@ -50,6 +50,12 @@ body {
   animation: draft-warning 0.5s ease-in-out infinite alternate;
 }
 
+#game-container.is-paused.is-critical::after,
+#game-container.is-paused .countdown-timer.is-warning,
+#game-container.is-paused .countdown-timer.is-critical {
+  animation-play-state: paused;
+}
+
 #game-canvas {
   display: block;
   width: 100%;
@@ -419,6 +425,25 @@ body {
   flex: 0 0 auto;
   accent-color: var(--accent-ember);
   cursor: pointer;
+}
+
+.setting-volume {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(5rem, 10rem) 3rem;
+  align-items: center;
+}
+
+.setting-volume input[type="range"] {
+  width: 100%;
+  min-width: 0;
+  height: 1rem;
+}
+
+.setting-volume output {
+  color: var(--accent-amber);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 .info-card .menu-button {

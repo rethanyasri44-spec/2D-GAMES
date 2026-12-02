@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cinder Aperture</title>
-  <link rel="stylesheet" href="style.css?v=progression2" />
+  <link rel="stylesheet" href="style.css?v=pause-settings1" />
 </head>
 <body>
   <main id="game-container">
@@ -153,11 +153,28 @@
           <input id="sound-toggle" type="checkbox" checked />
         </label>
 
+        <label class="setting-row" for="music-toggle">
+          <span>
+            <strong>Workshop music</strong>
+            <small>Ambient workshop soundtrack</small>
+          </span>
+          <input id="music-toggle" type="checkbox" checked />
+        </label>
+
+        <label class="setting-row setting-volume" for="volume-slider">
+          <span>
+            <strong>Sound volume</strong>
+            <small>Adjust all game audio</small>
+          </span>
+          <input id="volume-slider" type="range" min="0" max="1" step="0.01" value="1" />
+          <output id="volume-value" for="volume-slider">100%</output>
+        </label>
+
         <button id="fullscreen-button" class="menu-button" type="button">
           <span>Enter Fullscreen</span>
         </button>
         <button class="menu-button panel-close" type="button" data-close-panel>
-          <span>Back to Menu</span>
+          <span>Close Settings</span>
         </button>
       </div>
     </section>
@@ -175,7 +192,13 @@
         </label>
         <nav class="menu-actions" aria-label="Pause menu">
           <button id="resume-button" class="menu-button menu-button-primary" type="button">
-            <span>Resume</span>
+            <span>Resume Game</span>
+          </button>
+          <button id="restart-level-button" class="menu-button" type="button">
+            <span>Restart Level</span>
+          </button>
+          <button id="pause-settings-button" class="menu-button" type="button">
+            <span>Settings</span>
           </button>
           <button id="pause-menu-button" class="menu-button" type="button">
             <span>Main Menu</span>
@@ -200,6 +223,6 @@
     </section>
   </main>
 
-  <script defer src="game.js?v=particles1"></script>
+  <script defer src="game.js?v=pause-settings1"></script>
 </body>
 </html>
