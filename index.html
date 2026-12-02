@@ -145,6 +145,14 @@
           <input id="motion-toggle" type="checkbox" />
         </label>
 
+        <label class="setting-row" for="sound-toggle">
+          <span>
+            <strong>Game sound</strong>
+            <small>Fire, workshop ambience and puzzle effects</small>
+          </span>
+          <input id="sound-toggle" type="checkbox" checked />
+        </label>
+
         <button id="fullscreen-button" class="menu-button" type="button">
           <span>Enter Fullscreen</span>
         </button>
@@ -158,6 +166,13 @@
       <div class="info-card">
         <p class="menu-eyebrow">The forge is held</p>
         <h2 id="pause-title">Paused</h2>
+        <label class="setting-row" for="pause-sound-toggle">
+          <span>
+            <strong>Game sound</strong>
+            <small>Fire, workshop ambience and puzzle effects</small>
+          </span>
+          <input id="pause-sound-toggle" type="checkbox" checked />
+        </label>
         <nav class="menu-actions" aria-label="Pause menu">
           <button id="resume-button" class="menu-button menu-button-primary" type="button">
             <span>Resume</span>
@@ -185,6 +200,6 @@
     </section>
   </main>
 
-  <script defer src="game.js?v=progression2"></script>
+  <script defer src="game.js?v=audio1"></script>
 </body>
 </html>

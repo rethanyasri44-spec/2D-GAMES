@@ -6,6 +6,45 @@
   const FIRST_LEVEL_TIME_LIMIT_SECONDS = 120;
   const LOW_TIME_WARNING_SECONDS = 15;
   const UNLOCKED_LEVEL_STORAGE_KEY = 'cinder-aperture-unlocked-level';
+  const AUDIO_ASSETS = Object.freeze({
+    ambience: {
+      src: 'assets/audio/workshop-ambience.wav',
+      loop: true,
+      volume: 0.18,
+    },
+    fire: {
+      src: 'assets/audio/furnace-fire.wav',
+      loop: true,
+      volume: 0.24,
+    },
+    gear: {
+      src: 'assets/audio/gear-turn.wav',
+      volume: 0.32,
+      voices: 3,
+      cooldownMs: 110,
+    },
+    shutter: {
+      src: 'assets/audio/shutter-move.wav',
+      volume: 0.3,
+      voices: 2,
+      cooldownMs: 100,
+    },
+    button: {
+      src: 'assets/audio/button-click.wav',
+      volume: 0.24,
+      cooldownMs: 35,
+    },
+    success: {
+      src: 'assets/audio/puzzle-success.wav',
+      volume: 0.34,
+      cooldownMs: 250,
+    },
+    failure: {
+      src: 'assets/audio/puzzle-failure.wav',
+      volume: 0.3,
+      cooldownMs: 250,
+    },
+  });
   const RING_GEAR_TOOTH_COUNTS = Object.freeze([18, 24, 30, 36, 42, 48]);
   const RING_RADIUS_LAYOUTS = Object.freeze({
     2: Object.freeze([0.52, 0.8]),
@@ -82,6 +121,151 @@
 
   function getTargetRingPositions(ringCount, driverRotation) {
     return getRingRatios(ringCount).map((ratio) => ratio * driverRotation);
+  }
+
+  class GameAudio {
+    constructor() {
+      this.enabled = true;
+      this.workshopActive = false;
+      this.reportedUnavailable = new Set();
+      this.players = new Map();
+
+      if (typeof window.Audio !== 'function') {
+        console.warn('Audio playback is unavailable; continuing without sound.');
+        return;
+      }
+
+      for (const [name, asset] of Object.entries(AUDIO_ASSETS)) {
+        const voices = [];
+        const voiceCount = asset.voices || 1;
+        for (let index = 0; index < voiceCount; index += 1) {
+          try {
+            const player = new window.Audio(asset.src);
+            player.preload = 'none';
+            player.volume = asset.volume;
+            player.loop = asset.loop === true;
+            player.addEventListener(
+              'error',
+              () => this.reportUnavailable(name),
+              { once: true }
+            );
+            voices.push(player);
+          } catch (error) {
+            this.reportUnavailable(name);
+          }
+        }
+        this.players.set(name, {
+          voices,
+          nextVoice: 0,
+          lastPlayedAt: -Infinity,
+          cooldownMs: asset.cooldownMs || 0,
+          loop: asset.loop === true,
+        });
+      }
+    }
+
+    reportUnavailable(name) {
+      if (this.reportedUnavailable.has(name)) {
+        return;
+      }
+      this.reportedUnavailable.add(name);
+      console.warn(`Audio asset "${name}" is unavailable; gameplay will continue without it.`);
+    }
+
+    playAudio(name, player) {
+      try {
+        const playback = player.play();
+        if (playback && typeof playback.catch === 'function') {
+          playback.catch(() => this.reportUnavailable(name));
+        }
+      } catch (error) {
+        this.reportUnavailable(name);
+      }
+    }
+
+    playWorkshopLoops() {
+      for (const name of ['ambience', 'fire']) {
+        const entry = this.players.get(name);
+        const player = entry && entry.voices[0];
+        if (player) {
+          this.playAudio(name, player);
+        }
+      }
+    }
+
+    pauseWorkshopLoops() {
+      for (const name of ['ambience', 'fire']) {
+        const entry = this.players.get(name);
+        if (entry) {
+          entry.voices.forEach((player) => {
+            if (!player.paused) {
+              player.pause();
+            }
+          });
+        }
+      }
+    }
+
+    startWorkshop() {
+      this.workshopActive = true;
+      if (this.enabled) {
+        this.playWorkshopLoops();
+      }
+    }
+
+    pauseWorkshop() {
+      this.workshopActive = false;
+      this.pauseWorkshopLoops();
+    }
+
+    stopWorkshop() {
+      this.workshopActive = false;
+      this.pauseWorkshopLoops();
+    }
+
+    setEnabled(enabled) {
+      this.enabled = Boolean(enabled);
+      if (!this.enabled) {
+        this.pauseWorkshopLoops();
+        this.players.forEach((entry) => {
+          if (!entry.loop) {
+            entry.voices.forEach((player) => {
+              if (!player.paused) {
+                player.pause();
+              }
+            });
+          }
+        });
+      } else if (this.workshopActive) {
+        this.playWorkshopLoops();
+      }
+    }
+
+    playEffect(name) {
+      if (!this.enabled) {
+        return;
+      }
+      const entry = this.players.get(name);
+      if (!entry || entry.loop || entry.voices.length === 0) {
+        return;
+      }
+      const now = performance.now();
+      if (now - entry.lastPlayedAt < entry.cooldownMs) {
+        return;
+      }
+
+      entry.lastPlayedAt = now;
+      const player = entry.voices[entry.nextVoice];
+      entry.nextVoice = (entry.nextVoice + 1) % entry.voices.length;
+      if (player.readyState > 0) {
+        try {
+          player.currentTime = 0;
+        } catch (error) {
+          this.reportUnavailable(name);
+        }
+      }
+      this.playAudio(name, player);
+    }
   }
 
   const Collision2D = Object.freeze({
@@ -3556,8 +3740,11 @@
       this.outcomeMenuButton = document.getElementById('outcome-menu-button');
       this.particlesToggle = document.getElementById('particles-toggle');
       this.motionToggle = document.getElementById('motion-toggle');
+      this.soundToggle = document.getElementById('sound-toggle');
+      this.pauseSoundToggle = document.getElementById('pause-sound-toggle');
       this.fullscreenButton = document.getElementById('fullscreen-button');
 
+      this.audio = new GameAudio();
       this.state = GameState.LOADING;
       this.viewport = { width: 0, height: 0, dpr: 1 };
       this.lastTimestamp = 0;
@@ -3580,6 +3767,7 @@
       this.configureCurrentLevel();
       this.timerRemainingSeconds = this.shadowPuzzle.target.timeLimitSeconds;
       this.updatePlayButtonLabel();
+      this.updateSoundControls();
 
       this.handleResize = this.resizeCanvas.bind(this);
       this.loop = this.loop.bind(this);
@@ -3611,8 +3799,10 @@
         if (this.state === GameState.PLAYING && this.shadowPuzzle.status !== 'success') {
           if (event.key.toLowerCase() === 'a' && this.puzzleRings.stepSelected(-1)) {
             event.preventDefault();
+            this.audio.playEffect('gear');
           } else if (event.key.toLowerCase() === 'd' && this.puzzleRings.stepSelected(1)) {
             event.preventDefault();
+            this.audio.playEffect('gear');
           } else if (event.key === 'ArrowLeft') {
             event.preventDefault();
             this.irisShutter.isSelected = false;
@@ -3631,33 +3821,40 @@
             this.puzzleInteraction.navigate(0, 1);
           } else if ((event.key === 'Enter' || event.key === ' ') && !event.repeat) {
             event.preventDefault();
-            if (!this.puzzleInteraction.activateSelected()) {
+            if (!this.activateSelectedPuzzleObject()) {
               this.submitShadowPuzzle();
             }
           } else if (event.key.toLowerCase() === 'q') {
             this.puzzleInteraction.select(-1);
             this.irisShutter.isSelected = true;
             this.irisShutter.rotateBy(-Math.PI / 12);
+            this.audio.playEffect('shutter');
           } else if (event.key.toLowerCase() === 'e') {
             this.puzzleInteraction.select(-1);
             this.irisShutter.isSelected = true;
             this.irisShutter.rotateBy(Math.PI / 12);
+            this.audio.playEffect('shutter');
           } else if (event.key.toLowerCase() === 'o' && !event.repeat) {
             this.puzzleInteraction.select(-1);
             this.irisShutter.isSelected = true;
             this.irisShutter.toggle();
+            this.audio.playEffect('shutter');
           } else if (event.key === '[') {
             this.puzzleInteraction.select(-1);
             this.irisShutter.adjustOpening(-0.08);
+            this.audio.playEffect('shutter');
           } else if (event.key === ']') {
             this.puzzleInteraction.select(-1);
             this.irisShutter.adjustOpening(0.08);
+            this.audio.playEffect('shutter');
           } else if (event.key.toLowerCase() === 'w') {
             this.puzzleInteraction.select(-1);
             this.irisShutter.adjustShape(0.25);
+            this.audio.playEffect('shutter');
           } else if (event.key.toLowerCase() === 's') {
             this.puzzleInteraction.select(-1);
             this.irisShutter.adjustShape(-0.25);
+            this.audio.playEffect('shutter');
           } else if (event.key.toLowerCase() === 'f' && !event.repeat) {
             this.submitShadowPuzzle();
           }
@@ -3679,6 +3876,14 @@
           } else if (this.state === GameState.PAUSED) {
             this.resumeGame();
           }
+        }
+      });
+
+      document.addEventListener('click', (event) => {
+        const target = event.target;
+        const button = target instanceof Element ? target.closest('button') : null;
+        if (button) {
+          this.audio.playEffect('button');
         }
       });
 
@@ -3725,6 +3930,16 @@
           document.body.classList.toggle('reduced-motion', this.motionToggle.checked);
         });
       }
+      if (this.soundToggle) {
+        this.soundToggle.addEventListener('change', () => {
+          this.setSoundEnabled(this.soundToggle.checked);
+        });
+      }
+      if (this.pauseSoundToggle) {
+        this.pauseSoundToggle.addEventListener('change', () => {
+          this.setSoundEnabled(this.pauseSoundToggle.checked);
+        });
+      }
       if (this.fullscreenButton) {
         this.fullscreenButton.addEventListener('click', () => this.toggleFullscreen());
       }
@@ -3744,7 +3959,11 @@
           }
           return;
         }
+        const previousRingRotation = this.puzzleRings.targetDriverRotation;
         if (this.puzzleRings.movePointer(point.x, point.y, event.pointerId, this.irisShutter)) {
+          if (this.puzzleRings.targetDriverRotation !== previousRingRotation) {
+            this.audio.playEffect('gear');
+          }
           this.canvas.style.cursor = 'grabbing';
           return;
         }
@@ -3753,7 +3972,11 @@
           this.canvas.style.cursor = 'grab';
           return;
         }
+        const previousShutterRotation = this.irisShutter.targetRotation;
         if (this.irisShutter.movePointer(point.x, point.y, event.pointerId)) {
+          if (this.irisShutter.targetRotation !== previousShutterRotation) {
+            this.audio.playEffect('shutter');
+          }
           this.canvas.style.cursor = 'grabbing';
           return;
         }
@@ -3822,7 +4045,7 @@
           this.irisShutter.isSelected = false;
           event.preventDefault();
           this.puzzleInteraction.select(index);
-          this.puzzleInteraction.activateSelected();
+          this.activateSelectedPuzzleObject();
         } else {
           this.irisShutter.isSelected = false;
           this.puzzleInteraction.select(-1);
@@ -3841,7 +4064,11 @@
           }
           event.preventDefault();
           this.puzzleInteraction.select(-1);
+          const previousOpening = this.irisShutter.targetOpening;
           this.irisShutter.adjustOpening(event.deltaY < 0 ? 0.08 : -0.08);
+          if (this.irisShutter.targetOpening !== previousOpening) {
+            this.audio.playEffect('shutter');
+          }
         },
         { passive: false }
       );
@@ -3849,14 +4076,26 @@
       this.canvas.addEventListener('pointerup', (event) => {
         const point = this.canvasPoint(event);
         const pointInside = this.isCanvasPoint(point);
+        const previousRingRotation = this.puzzleRings.targetDriverRotation;
         if (this.puzzleRings.endPointer(event.pointerId, pointInside)) {
+          if (this.puzzleRings.targetDriverRotation !== previousRingRotation) {
+            this.audio.playEffect('gear');
+          }
           if (this.canvas.hasPointerCapture(event.pointerId)) {
             this.canvas.releasePointerCapture(event.pointerId);
           }
           this.canvas.style.cursor = pointInside ? 'grab' : 'default';
           return;
         }
+        const previousShutterOpening = this.irisShutter.targetOpening;
+        const previousShutterRotation = this.irisShutter.targetRotation;
         if (this.irisShutter.endPointer(event.pointerId, pointInside)) {
+          if (
+            this.irisShutter.targetOpening !== previousShutterOpening ||
+            this.irisShutter.targetRotation !== previousShutterRotation
+          ) {
+            this.audio.playEffect('shutter');
+          }
           if (this.canvas.hasPointerCapture(event.pointerId)) {
             this.canvas.releasePointerCapture(event.pointerId);
           }
@@ -3984,6 +4223,19 @@
       }
     }
 
+    updateSoundControls() {
+      [this.soundToggle, this.pauseSoundToggle].forEach((toggle) => {
+        if (toggle) {
+          toggle.checked = this.audio.enabled;
+        }
+      });
+    }
+
+    setSoundEnabled(enabled) {
+      this.audio.setEnabled(enabled);
+      this.updateSoundControls();
+    }
+
     unlockNextLevel() {
       const nextUnlockedLevel = Math.min(
         this.shadowPuzzle.levelIndex + 2,
@@ -4106,6 +4358,15 @@
       }
     }
 
+    activateSelectedPuzzleObject() {
+      const activated = this.puzzleInteraction.activateSelected();
+      if (activated) {
+        const object = this.puzzleInteraction.objects[this.puzzleInteraction.selectedIndex];
+        this.audio.playEffect(object && object.type === 'gear' ? 'gear' : 'shutter');
+      }
+      return activated;
+    }
+
     submitShadowPuzzle() {
       this.updateCountdown(Date.now());
       if (this.state !== GameState.PLAYING) {
@@ -4114,6 +4375,7 @@
 
       const submitted = this.shadowPuzzle.submit(this.irisShutter, this.puzzleRings);
       if (submitted) {
+        this.audio.playEffect('success');
         this.timerRemainingSeconds = Math.max(
           0,
           (this.timerDeadline - Date.now()) / 1000
@@ -4121,6 +4383,8 @@
         this.timerDeadline = null;
         this.renderCountdown();
         this.unlockNextLevel();
+      } else if (this.shadowPuzzle.status === 'incorrect') {
+        this.audio.playEffect('failure');
       }
       this.updateHUD();
       return submitted;
@@ -4139,6 +4403,7 @@
     }
 
     gameOver() {
+      this.audio.playEffect('failure');
       this.transitionTo(GameState.GAME_OVER);
     }
 
@@ -4169,9 +4434,11 @@
 
       switch (nextState) {
         case GameState.MENU:
+          this.audio.stopWorkshop();
           this.showMenu();
           break;
         case GameState.PLAYING:
+          this.audio.startWorkshop();
           this.hideMenu();
           this.closeOutcomePanel();
           this.closePausePanel();
@@ -4184,6 +4451,7 @@
           this.canvas.focus({ preventScroll: true });
           break;
         case GameState.PAUSED:
+          this.audio.pauseWorkshop();
           if (this.timerDeadline !== null) {
             this.timerRemainingSeconds = Math.max(
               0,
@@ -4201,6 +4469,7 @@
           break;
         case GameState.LEVEL_COMPLETE:
         case GameState.GAME_OVER:
+          this.audio.stopWorkshop();
           this.timerDeadline = null;
           if (this.pauseButton) {
             this.pauseButton.hidden = true;
