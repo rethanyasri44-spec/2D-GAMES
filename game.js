@@ -1795,6 +1795,8 @@
         ? pillarW + Math.max(46, width * 0.14)
         : pillarW + leftSpace * 0.48;
       const anvilGroundY = compact ? floorY + 28 : floorY + 24;
+      const smithX = Math.max(pillarW + 12 * scale, anvilX - 72 * scale);
+      this.drawBlacksmith(ctx, smithX, anvilGroundY, scale, time, flicker);
       this.drawAnvilAndStump(ctx, anvilX, anvilGroundY, scale, flicker);
 
       if (!compact && leftSpace > 140) {
@@ -1820,6 +1822,117 @@
         ? width - pillarW - 42
         : puzzle.x + puzzle.width + rightSpace * 0.78;
       this.drawHangingLantern(ctx, lanternX, topBeamH, scale, time, flicker);
+    }
+
+    drawBlacksmith(ctx, centerX, groundY, scale, time, flicker) {
+      const bob = this.reducedMotion ? 0 : Math.sin(time * 2.2) * 1.4;
+      const hammerSwing = this.reducedMotion ? -0.3 : -0.3 + Math.sin(time * 2.2) * 0.12;
+
+      ctx.save();
+      ctx.translate(centerX, groundY + bob);
+      ctx.scale(scale, scale);
+
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+      ctx.beginPath();
+      ctx.ellipse(0, 1, 24, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#211716';
+      roundedRectPath(ctx, -13, -31, 10, 28, 4);
+      ctx.fill();
+      roundedRectPath(ctx, 3, -31, 10, 28, 4);
+      ctx.fill();
+      ctx.fillStyle = PALETTE.copperDark;
+      roundedRectPath(ctx, -14, -5, 12, 4, 2);
+      ctx.fill();
+      roundedRectPath(ctx, 2, -5, 12, 4, 2);
+      ctx.fill();
+
+      const coat = ctx.createLinearGradient(-18, -55, 17, -25);
+      coat.addColorStop(0, '#75402a');
+      coat.addColorStop(0.48, '#49271f');
+      coat.addColorStop(1, '#28191a');
+      ctx.fillStyle = coat;
+      ctx.beginPath();
+      ctx.moveTo(-14, -50);
+      ctx.quadraticCurveTo(-20, -44, -17, -26);
+      ctx.lineTo(17, -26);
+      ctx.quadraticCurveTo(20, -44, 13, -50);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = `rgba(255, 175, 91, ${(0.3 * flicker).toFixed(3)})`;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#a86a3e';
+      ctx.beginPath();
+      ctx.moveTo(-9, -49);
+      ctx.lineTo(9, -49);
+      ctx.lineTo(12, -25);
+      ctx.lineTo(-12, -25);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#d19558';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.strokeStyle = '#38211c';
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-12, -46);
+      ctx.lineTo(-22, -34);
+      ctx.stroke();
+      ctx.fillStyle = '#c07a42';
+      ctx.beginPath();
+      ctx.arc(-22, -34, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.translate(11, -45);
+      ctx.rotate(hammerSwing);
+      ctx.strokeStyle = '#6f402a';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(4, -15);
+      ctx.stroke();
+      ctx.fillStyle = '#c48a52';
+      roundedRectPath(ctx, -3, -20, 15, 7, 2);
+      ctx.fill();
+      ctx.strokeStyle = '#e2b875';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = '#c9854c';
+      ctx.beginPath();
+      ctx.arc(0, -57, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#38211d';
+      ctx.beginPath();
+      ctx.arc(1, -60, 11, Math.PI, Math.PI * 2);
+      ctx.lineTo(12, -56);
+      ctx.quadraticCurveTo(1, -51, -10, -56);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#2c1a18';
+      ctx.beginPath();
+      ctx.moveTo(-13, -62);
+      ctx.quadraticCurveTo(0, -68, 13, -61);
+      ctx.lineTo(11, -58);
+      ctx.quadraticCurveTo(0, -62, -12, -57);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 205, 132, 0.76)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(5, -57);
+      ctx.lineTo(7, -56);
+      ctx.stroke();
+
+      ctx.restore();
     }
 
     drawAnvilAndStump(ctx, centerX, groundY, scale, flicker) {
@@ -3736,6 +3849,43 @@
       return this.evaluate(iris, puzzleRings).complete;
     }
 
+    alignmentProgress(iris, puzzleRings) {
+      const target = this.target;
+      const aperture = target.apertureConfiguration;
+      const period = (Math.PI * 2) / iris.bladeCount;
+      const closeness = (error, range) => 1 - clamp(error / range, 0, 1);
+      const openingError = Math.max(
+        Math.abs(iris.targetOpening - aperture.opening),
+        Math.abs(iris.opening - aperture.opening)
+      );
+      const shapeError = Math.max(
+        Math.abs(iris.targetShapeDepth - aperture.shapeDepth),
+        Math.abs(iris.shapeDepth - aperture.shapeDepth)
+      );
+      const rotationError = Math.max(
+        this.angleError(iris.targetRotation, aperture.rotation, period),
+        this.angleError(iris.rotation, aperture.rotation, period)
+      );
+      const ringProgress = puzzleRings.rings.length === target.ringPositions.length
+        ? puzzleRings.rings.reduce((total, ring, index) => {
+            const targetError = puzzleRings.shortestAngleDelta(
+              puzzleRings.targetDriverRotation * ring.ratio - target.ringPositions[index]
+            );
+            const currentError = puzzleRings.shortestAngleDelta(
+              puzzleRings.driverRotation * ring.ratio - target.ringPositions[index]
+            );
+            return total + closeness(Math.max(Math.abs(targetError), Math.abs(currentError)), 0.45);
+          }, 0) / puzzleRings.rings.length
+        : 0;
+
+      return (
+        closeness(openingError, 0.3) +
+        closeness(shapeError, 0.5) +
+        closeness(rotationError, period * 0.35) +
+        ringProgress
+      ) / 4;
+    }
+
     submit(iris, puzzleRings) {
       if (this.status === 'success' || this.status === 'complete') {
         return false;
@@ -3810,7 +3960,7 @@
       );
     }
 
-    render(ctx, iris, time, puzzle) {
+    render(ctx, iris, time, puzzle, puzzleRings) {
       if (iris.radius <= 0) {
         return;
       }
@@ -3820,6 +3970,7 @@
       const targetRadius = Math.max(12, iris.radius * 0.29);
       const targetY = iris.centerY - iris.radius * 1.58;
       const targetShapeRadius = targetRadius * (0.28 + silhouette.opening * 0.58);
+      const alignment = puzzle.alignmentProgress(iris, puzzleRings);
 
       ctx.save();
 
@@ -3850,8 +4001,30 @@
       ctx.fill();
 
       ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = 'rgba(255, 190, 105, 0.18)';
+      ctx.lineWidth = Math.max(1, targetRadius * 0.08);
+      ctx.beginPath();
+      ctx.arc(iris.centerX, targetY, targetRadius * 1.13, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(255, 204, 119, ${(0.3 + alignment * 0.7).toFixed(3)})`;
+      ctx.shadowColor = PALETTE.amberGlow;
+      ctx.shadowBlur = 3 + alignment * 10;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(
+        iris.centerX,
+        targetY,
+        targetRadius * 1.13,
+        -Math.PI * 0.5,
+        -Math.PI * 0.5 + alignment * Math.PI * 2
+      );
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
       ctx.shadowColor = puzzle.status === 'incorrect' ? '#ff6138' : PALETTE.amberGlow;
-      ctx.shadowBlur = 8;
+      ctx.shadowBlur = 3 + (1 - alignment) * 13;
       traceSilhouettePath(
         ctx,
         iris.centerX,
@@ -3864,7 +4037,8 @@
       ctx.fillStyle = '#090809';
       ctx.fill();
       ctx.strokeStyle = puzzle.status === 'incorrect' ? '#ff7950' : PALETTE.amberGlow;
-      ctx.lineWidth = 1.5;
+      ctx.globalAlpha = 0.3 + alignment * 0.7;
+      ctx.lineWidth = 1 + alignment * 1.1;
       ctx.stroke();
       ctx.restore();
 
@@ -3999,6 +4173,7 @@
         document.getElementById('volume-value'),
       ];
       this.fullscreenButton = document.getElementById('fullscreen-button');
+      this.hudCheckButton = document.getElementById('hud-check-button');
 
       this.audio = new GameAudio();
       this.settingsReturnToPause = false;
@@ -4166,6 +4341,9 @@
       }
       if (this.restartButton) {
         this.restartButton.addEventListener('click', () => this.restartLevel());
+      }
+      if (this.hudCheckButton) {
+        this.hudCheckButton.addEventListener('click', () => this.submitShadowPuzzle());
       }
       if (this.pauseButton) {
         this.pauseButton.addEventListener('click', () => this.pauseGame());
@@ -5359,7 +5537,8 @@
           ctx,
           this.irisShutter,
           this.elapsedSeconds,
-          this.shadowPuzzle
+          this.shadowPuzzle,
+          this.puzzleRings
         );
       }
       this.workshopRenderer.bursts.render(ctx);

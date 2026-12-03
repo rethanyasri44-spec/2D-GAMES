@@ -951,6 +951,25 @@ body {
   transform: translateY(0) scale(0.96);
 }
 
+.hud-check-button {
+  width: auto;
+  min-width: 7rem;
+  display: flex;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0 0.7rem;
+  background: linear-gradient(180deg, #96512a, #512a1c);
+  color: #ffe2aa;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.hud-check-icon {
+  display: none;
+}
+
 .restart-button span {
   font-size: 1.65rem;
   line-height: 1;
@@ -1018,6 +1037,26 @@ body {
   .hud-actions {
     justify-content: flex-end;
   }
+
+  .hud-check-button {
+    min-width: 2.15rem;
+    padding: 0;
+  }
+
+  .hud-check-icon {
+    display: inline;
+    font-size: 1rem;
+    line-height: 1;
+  }
+
+  .hud-check-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
 }
 
 @media (max-width: 460px) {
@@ -1065,8 +1104,16 @@ body {
   }
 
   .hud-icon-button {
-    width: 2.15rem;
-    height: 2.15rem;
+    width: 1.85rem;
+    height: 1.85rem;
+  }
+
+  .hud-check-button {
+    min-width: 1.85rem;
+  }
+
+  .restart-button span {
+    font-size: 1.35rem;
   }
 }
 
