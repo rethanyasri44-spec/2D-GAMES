@@ -688,7 +688,7 @@ body {
   }
 
   #outcome-panel .menu-button {
-    min-height: 2.35rem;
+    min-height: 2.75rem;
     margin-top: 0.15rem;
   }
 }
@@ -830,6 +830,12 @@ body {
   grid-area: objective;
 }
 
+.hud-instructions {
+  color: #d6c5b5;
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+
 .hud-score {
   grid-area: score;
 }
@@ -925,8 +931,10 @@ body {
 }
 
 .hud-icon-button {
-  width: 2.45rem;
-  height: 2.45rem;
+  width: 2.75rem;
+  min-width: 2.75rem;
+  height: 2.75rem;
+  min-height: 2.75rem;
   display: grid;
   flex: 0 0 auto;
   place-items: center;
@@ -953,7 +961,7 @@ body {
 
 .hud-check-button {
   width: auto;
-  min-width: 7rem;
+  min-width: 7.5rem;
   display: flex;
   justify-content: center;
   gap: 0.35rem;
@@ -968,6 +976,124 @@ body {
 
 .hud-check-icon {
   display: none;
+}
+
+.hint-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  width: auto;
+  padding: 0 0.65rem;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+.hint-button > span:first-child {
+  display: grid;
+  width: 1.2rem;
+  height: 1.2rem;
+  place-items: center;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+.hud-actions .is-hint-target,
+.puzzle-adjust-button.is-hint-target {
+  border-color: var(--accent-amber);
+  color: #fff3c9;
+  animation: hint-pulse 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes hint-pulse {
+  to {
+    box-shadow: 0 0 20px rgba(255, 194, 102, 0.78);
+    transform: scale(1.06);
+  }
+}
+
+.puzzle-controls {
+  position: absolute;
+  bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  width: min(94vw, 29rem);
+  padding: 0.55rem 0.7rem;
+  transform: translateX(-50%);
+  border: 1px solid rgba(223, 139, 83, 0.55);
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(53, 42, 38, 0.97), rgba(17, 14, 15, 0.97));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(10px);
+}
+
+.puzzle-controls[hidden],
+.hint-message[hidden] {
+  display: none;
+}
+
+.puzzle-control-group {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.puzzle-control-label {
+  margin-right: 0.15rem;
+  color: var(--text-muted);
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.puzzle-adjust-button {
+  width: 2.75rem;
+  min-width: 2.75rem;
+  height: 2.75rem;
+  min-height: 2.75rem;
+  border: 1px solid rgba(223, 139, 83, 0.58);
+  border-radius: 9px;
+  background: linear-gradient(180deg, #684329, #2b1d18);
+  color: #ffe2aa;
+  font: 800 1.3rem/1 system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.3s ease, box-shadow 0.3s ease, transform 0.3s ease;
+}
+
+.puzzle-adjust-button:hover,
+.puzzle-adjust-button:focus-visible {
+  border-color: var(--accent-amber);
+  background: linear-gradient(180deg, #96512a, #512a1c);
+  outline: 2px solid rgba(255, 194, 102, 0.5);
+  outline-offset: 2px;
+}
+
+.puzzle-adjust-button:active {
+  transform: scale(0.96);
+}
+
+.hint-message {
+  position: absolute;
+  bottom: calc(4.8rem + env(safe-area-inset-bottom));
+  left: 50%;
+  z-index: 7;
+  width: min(92vw, 29rem);
+  padding: 0.7rem 0.95rem;
+  transform: translateX(-50%);
+  border: 1px solid rgba(255, 194, 102, 0.72);
+  border-radius: 10px;
+  background: rgba(26, 18, 15, 0.96);
+  color: #fff0cc;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  text-align: center;
+  box-shadow: 0 0 22px rgba(255, 122, 51, 0.25);
 }
 
 .restart-button span {
@@ -1021,7 +1147,7 @@ body {
 
 @media (max-width: 760px) {
   .game-hud {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
     grid-template-areas:
       "level timer score actions"
       "objective objective objective objective"
@@ -1039,7 +1165,7 @@ body {
   }
 
   .hud-check-button {
-    min-width: 2.15rem;
+    min-width: 2.75rem;
     padding: 0;
   }
 
@@ -1057,6 +1183,37 @@ body {
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
   }
+
+  .hint-button {
+    width: 2.75rem;
+    padding: 0;
+  }
+
+  .hint-button-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 680px) {
+  .game-hud {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas:
+      "level timer score"
+      "objective objective objective"
+      "progress progress progress"
+      "actions actions actions";
+  }
+
+  .hud-actions {
+    justify-content: center;
+    border-left: 0;
+    padding-left: 0;
+  }
 }
 
 @media (max-width: 460px) {
@@ -1064,21 +1221,20 @@ body {
     width: calc(100% - 1rem);
     grid-template-columns: repeat(3, minmax(0, 1fr));
     grid-template-areas:
-      "level timer actions"
-      "score score score"
+      "level timer score"
       "objective objective objective"
-      "progress progress progress";
+      "progress progress progress"
+      "actions actions actions";
     gap: 0.4rem;
     padding: 0.5rem;
   }
 
   .hud-score {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    border-left: 0;
-    border-top: 1px solid rgba(223, 139, 83, 0.15);
-    padding-top: 0.4rem;
+    grid-area: score;
+    display: grid;
+    border-left: 1px solid rgba(223, 139, 83, 0.15);
+    border-top: 0;
+    padding-top: 0.3rem;
   }
 
   .hud-objective {
@@ -1099,17 +1255,56 @@ body {
     font-size: 0.82rem;
   }
 
+  .hud-instructions {
+    font-size: 0.65rem;
+  }
+
+  .hud-actions {
+    justify-content: center;
+    border-left: 0;
+    padding-left: 0;
+  }
+
   .countdown-timer time {
     font-size: 1.05rem;
   }
 
   .hud-icon-button {
-    width: 1.85rem;
-    height: 1.85rem;
+    width: 2.75rem;
+    min-width: 2.75rem;
+    height: 2.75rem;
+    min-height: 2.75rem;
   }
 
   .hud-check-button {
-    min-width: 1.85rem;
+    min-width: 2.75rem;
+  }
+
+  .puzzle-controls {
+    bottom: calc(0.5rem + env(safe-area-inset-bottom));
+    gap: 0.35rem;
+    width: min(98vw, 29rem);
+    padding: 0.45rem 0.35rem;
+  }
+
+  .puzzle-control-group {
+    gap: 0.2rem;
+  }
+
+  .puzzle-control-label {
+    font-size: 0.58rem;
+  }
+
+  .puzzle-adjust-button {
+    width: 2.75rem;
+    min-width: 2.75rem;
+    height: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  .hint-message {
+    bottom: calc(4.4rem + env(safe-area-inset-bottom));
+    font-size: 0.78rem;
   }
 
   .restart-button span {

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Cinder Aperture</title>
-  <link rel="stylesheet" href="style.css?v=forge1" />
+  <link rel="stylesheet" href="style.css?v=forge2" />
 </head>
 <body>
   <main id="game-container">
@@ -23,6 +23,7 @@
       <div class="hud-cell hud-objective">
         <span class="hud-label">Current objective</span>
         <strong id="hud-objective-value">Match the Cinder Bloom shadow</strong>
+        <small class="hud-instructions">Click or drag the shutter to turn it. Click or drag the rings to match the gold markers; use the buttons below to adjust it.</small>
       </div>
 
       <div class="hud-cell hud-score">
@@ -42,6 +43,10 @@
         <button id="hud-check-button" class="hud-icon-button hud-check-button" type="button" aria-label="Check shadow" title="Check shadow">
           <span class="hud-check-icon" aria-hidden="true">✓</span>
           <span class="hud-check-label" aria-hidden="true">Check Shadow</span>
+        </button>
+        <button id="hint-button" class="hud-icon-button hint-button" type="button" aria-label="Show a hint" title="Show a hint">
+          <span aria-hidden="true">?</span>
+          <span class="hint-button-label" aria-hidden="true">Hint</span>
         </button>
         <button id="restart-button" class="hud-icon-button restart-button" type="button" aria-label="Restart game" title="Restart game">
           <span aria-hidden="true">↻</span>
@@ -66,6 +71,20 @@
         </div>
       </div>
     </div>
+
+    <div id="puzzle-controls" class="puzzle-controls" role="group" aria-label="Aperture and shape controls" hidden>
+      <div class="puzzle-control-group" role="group" aria-label="Aperture size">
+        <span class="puzzle-control-label">Aperture</span>
+        <button id="aperture-decrease-button" class="puzzle-adjust-button" type="button" aria-label="Make aperture smaller">-</button>
+        <button id="aperture-increase-button" class="puzzle-adjust-button" type="button" aria-label="Make aperture larger">+</button>
+      </div>
+      <div class="puzzle-control-group" role="group" aria-label="Shutter shape">
+        <span class="puzzle-control-label">Shape</span>
+        <button id="shape-decrease-button" class="puzzle-adjust-button" type="button" aria-label="Make shutter shape smoother">-</button>
+        <button id="shape-increase-button" class="puzzle-adjust-button" type="button" aria-label="Make shutter shape sharper">+</button>
+      </div>
+    </div>
+    <p id="hint-message" class="hint-message" role="status" aria-live="polite" hidden></p>
 
     <div
       id="loading-screen"
@@ -103,7 +122,7 @@
           </button>
           <button id="how-button" class="menu-button" type="button">
             <span class="button-rune" aria-hidden="true"></span>
-            <span>How to Play</span>
+            <span>Tutorial</span>
           </button>
           <button id="settings-button" class="menu-button" type="button">
             <span class="button-rune" aria-hidden="true"></span>
@@ -115,12 +134,12 @@
 
     <section id="how-panel" class="info-panel" role="dialog" aria-modal="true" aria-labelledby="how-title" hidden>
       <div class="info-card">
-        <p class="menu-eyebrow">Field Manual</p>
-        <h2 id="how-title">How to Play</h2>
+        <p class="menu-eyebrow">Optional mouse tutorial</p>
+        <h2 id="how-title">Quick Tutorial</h2>
         <div class="how-steps">
-          <p><span>1</span> Match the target silhouette and align the gold markers with the ring positions.</p>
-          <p><span>2</span> Drag a ring or click to step; neighboring rings follow through the gear train.</p>
-          <p><span>3</span> Drag or Q/E turns the aperture; W/S changes shape, [/] size, click/O opens, F checks.</p>
+          <p><span>1</span> Click the shutter to turn it a little, or drag it for a precise rotation.</p>
+          <p><span>2</span> Use the large Aperture and Shape buttons. Click a ring to nudge it or drag it to the gold marker.</p>
+          <p><span>3</span> Match the shadow, then choose Check Shadow. Press Hint any time you want help.</p>
         </div>
         <button class="menu-button panel-close" type="button" data-close-panel>
           <span>Back to Menu</span>
@@ -276,6 +295,6 @@
     </section>
   </main>
 
-  <script defer src="game.js?v=forge1"></script>
+  <script defer src="game.js?v=forge2"></script>
 </body>
 </html>
