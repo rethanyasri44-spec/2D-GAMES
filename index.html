@@ -17,7 +17,7 @@
     <div id="game-hud" class="game-hud" role="region" aria-label="Game status" hidden>
       <div class="hud-cell hud-level">
         <span class="hud-label">Level</span>
-        <strong id="hud-level-value">01 / 10</strong>
+        <strong id="hud-level-value">Level 1</strong>
       </div>
 
       <div class="hud-cell hud-objective">
@@ -50,16 +50,16 @@
 
       <div class="hud-progress">
         <div class="hud-progress-heading">
-          <span class="hud-label">Puzzle progress</span>
-          <span id="hud-progress-value">0 / 10 solved</span>
+          <span class="hud-label">Puzzle alignment</span>
+          <span id="hud-progress-value">0% aligned</span>
         </div>
         <div
           id="hud-progress-bar"
           class="hud-progress-track"
           role="progressbar"
-          aria-label="Puzzle levels completed"
+          aria-label="Current puzzle alignment"
           aria-valuemin="0"
-          aria-valuemax="10"
+          aria-valuemax="100"
           aria-valuenow="0"
         >
           <span id="hud-progress-fill"></span>
@@ -182,7 +182,7 @@
         </div>
         <div class="setting-row">
           <span>
-            <strong>Levels completed</strong>
+            <strong>Highest level completed</strong>
             <small id="completed-levels-value">0</small>
           </span>
         </div>

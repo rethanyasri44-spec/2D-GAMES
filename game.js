@@ -7,8 +7,28 @@
   const LOW_TIME_WARNING_SECONDS = 15;
   const LEVEL_COMPLETION_SCORE = 100;
   const TIME_BONUS_PER_SECOND = 10;
+  const AUTO_ADVANCE_DELAY_MS = 2200;
   const GAME_PROGRESS_STORAGE_KEY = 'cinder-aperture-progress';
   const LEGACY_UNLOCKED_LEVEL_STORAGE_KEY = 'cinder-aperture-unlocked-level';
+  const SHUTTER_BLADE_COUNTS = Object.freeze([6, 8, 10, 12]);
+  const PUZZLE_RING_COUNTS = Object.freeze([2, 3, 4, 5, 6]);
+  const APERTURE_OPENINGS = Object.freeze([
+    0.08, 0.16, 0.24, 0.32, 0.4, 0.48, 0.56, 0.64, 0.72, 0.8,
+  ]);
+  const APERTURE_SHAPES = Object.freeze([0, 0.25, 0.5, 0.75, 1]);
+  const SILHOUETTE_NAMES = Object.freeze([
+    'Cinder Bloom',
+    'Ember Star',
+    'Anvil Burst',
+    'Ashen Crown',
+    'Forge Spiral',
+    'Molten Crest',
+    'Gilded Comet',
+    'Furnace Eye',
+    'Black Anvil',
+    'First Spark',
+  ]);
+  const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
   const AUDIO_ASSETS = Object.freeze({
     ambience: {
       src: 'assets/audio/workshop-ambience.wav',
@@ -107,23 +127,69 @@
     return Math.max(min, Math.min(max, value));
   }
 
-  function getRingRatios(ringCount) {
+  function getRingRatios(ringCount, gearToothCounts = RING_GEAR_TOOTH_COUNTS) {
     if (!Number.isInteger(ringCount) || !RING_RADIUS_LAYOUTS[ringCount]) {
       throw new RangeError(`Unsupported puzzle ring count: ${ringCount}`);
+    }
+    if (
+      !Array.isArray(gearToothCounts) ||
+      gearToothCounts.length < ringCount ||
+      !gearToothCounts
+        .slice(0, ringCount)
+        .every((toothCount) => RING_GEAR_TOOTH_COUNTS.includes(toothCount))
+    ) {
+      throw new RangeError(`Unsupported puzzle gear configuration for ${ringCount} rings.`);
     }
 
     const ratios = [1];
     for (let index = 1; index < ringCount; index += 1) {
       ratios.push(
         -ratios[index - 1] *
-          (RING_GEAR_TOOTH_COUNTS[index - 1] / RING_GEAR_TOOTH_COUNTS[index])
+          (gearToothCounts[index - 1] / gearToothCounts[index])
       );
     }
     return ratios;
   }
 
-  function getTargetRingPositions(ringCount, driverRotation) {
-    return getRingRatios(ringCount).map((ratio) => ratio * driverRotation);
+  function getTargetRingPositions(ringCount, driverRotation, gearToothCounts) {
+    return getRingRatios(ringCount, gearToothCounts).map((ratio) => ratio * driverRotation);
+  }
+
+  function generateLevel(levelIndex) {
+    const levelNumber = levelIndex + 1;
+    const bladeCount =
+      SHUTTER_BLADE_COUNTS[
+        (levelIndex * 3 + Math.floor(levelIndex / 4)) % SHUTTER_BLADE_COUNTS.length
+      ];
+    const ringCount =
+      PUZZLE_RING_COUNTS[
+        (levelIndex * 2 + Math.floor(levelIndex / 5)) % PUZZLE_RING_COUNTS.length
+      ];
+    const gearToothCounts = Array.from({ length: ringCount }, (_, index) => {
+      const gearIndex =
+        (levelIndex * 5 + index * 2 + Math.floor(levelIndex / 3)) %
+        RING_GEAR_TOOTH_COUNTS.length;
+      return RING_GEAR_TOOTH_COUNTS[gearIndex];
+    });
+    const driverRotation = ((levelIndex + 1) * GOLDEN_ANGLE + 0.37) % (Math.PI * 2);
+    const rotation =
+      ((levelIndex + 1) * GOLDEN_ANGLE * 0.618033988749895 + 0.19) %
+      ((Math.PI * 2) / bladeCount);
+
+    return {
+      targetSilhouette: `${SILHOUETTE_NAMES[levelIndex % SILHOUETTE_NAMES.length]} ${levelNumber}`,
+      apertureConfiguration: {
+        opening: APERTURE_OPENINGS[(levelIndex * 7) % APERTURE_OPENINGS.length],
+        rotation,
+        shapeDepth: APERTURE_SHAPES[(levelIndex * 3) % APERTURE_SHAPES.length],
+      },
+      bladeCount,
+      ringCount,
+      gearToothCounts,
+      ringDriverRotation: driverRotation,
+      timeLimitSeconds: Math.max(60, 120 - Math.floor(levelIndex / 2) * 5),
+      ringPositions: getTargetRingPositions(ringCount, driverRotation, gearToothCounts),
+    };
   }
 
   class GameAudio {
@@ -3230,11 +3296,11 @@
       this.configure(3);
     }
 
-    configure(ringCount) {
-      const ratios = getRingRatios(ringCount);
+    configure(ringCount, gearToothCounts = RING_GEAR_TOOTH_COUNTS) {
+      const ratios = getRingRatios(ringCount, gearToothCounts);
       this.rings = ratios.map((ratio, index) => ({
         radiusRatio: RING_RADIUS_LAYOUTS[ringCount][index],
-        toothCount: RING_GEAR_TOOTH_COUNTS[index],
+        toothCount: gearToothCounts[index],
         ratio,
         rotation: 0,
       }));
@@ -3711,100 +3777,12 @@
 
   class ShadowPuzzle {
     constructor() {
-      const configurations = [
-        {
-          targetSilhouette: 'First Spark',
-          apertureConfiguration: { opening: 0.72, rotation: 0, shapeDepth: 0.5 },
-          bladeCount: 6,
-          ringCount: 2,
-          ringDriverRotation: Math.PI / 9,
-          timeLimitSeconds: 120,
-        },
-        {
-          targetSilhouette: 'Cinder Bloom',
-          apertureConfiguration: { opening: 0.64, rotation: Math.PI / 12, shapeDepth: 0.25 },
-          bladeCount: 6,
-          ringCount: 2,
-          ringDriverRotation: -Math.PI / 9,
-          timeLimitSeconds: 115,
-        },
-        {
-          targetSilhouette: 'Ember Star',
-          apertureConfiguration: { opening: 0.56, rotation: -Math.PI / 12, shapeDepth: 0.5 },
-          bladeCount: 8,
-          ringCount: 3,
-          ringDriverRotation: 2 * Math.PI / 9,
-          timeLimitSeconds: 110,
-        },
-        {
-          targetSilhouette: 'Anvil Burst',
-          apertureConfiguration: { opening: 0.48, rotation: Math.PI / 6, shapeDepth: 0.75 },
-          bladeCount: 8,
-          ringCount: 3,
-          ringDriverRotation: -2 * Math.PI / 9,
-          timeLimitSeconds: 105,
-        },
-        {
-          targetSilhouette: 'Ashen Crown',
-          apertureConfiguration: { opening: 0.4, rotation: -Math.PI / 6, shapeDepth: 1 },
-          bladeCount: 8,
-          ringCount: 4,
-          ringDriverRotation: Math.PI / 3,
-          timeLimitSeconds: 100,
-        },
-        {
-          targetSilhouette: 'Forge Spiral',
-          apertureConfiguration: { opening: 0.32, rotation: Math.PI / 4, shapeDepth: 0.25 },
-          bladeCount: 10,
-          ringCount: 4,
-          ringDriverRotation: -Math.PI / 3,
-          timeLimitSeconds: 95,
-        },
-        {
-          targetSilhouette: 'Molten Crest',
-          apertureConfiguration: { opening: 0.24, rotation: -Math.PI / 4, shapeDepth: 0.5 },
-          bladeCount: 10,
-          ringCount: 5,
-          ringDriverRotation: 4 * Math.PI / 9,
-          timeLimitSeconds: 90,
-        },
-        {
-          targetSilhouette: 'Gilded Comet',
-          apertureConfiguration: { opening: 0.8, rotation: Math.PI / 3, shapeDepth: 0.75 },
-          bladeCount: 10,
-          ringCount: 5,
-          ringDriverRotation: -4 * Math.PI / 9,
-          timeLimitSeconds: 85,
-        },
-        {
-          targetSilhouette: 'Furnace Eye',
-          apertureConfiguration: { opening: 0.16, rotation: -Math.PI / 3, shapeDepth: 1 },
-          bladeCount: 12,
-          ringCount: 6,
-          ringDriverRotation: 5 * Math.PI / 9,
-          timeLimitSeconds: 80,
-        },
-        {
-          targetSilhouette: 'Black Anvil',
-          apertureConfiguration: { opening: 0.08, rotation: 5 * Math.PI / 12, shapeDepth: 0.5 },
-          bladeCount: 12,
-          ringCount: 6,
-          ringDriverRotation: -5 * Math.PI / 9,
-          timeLimitSeconds: 75,
-        },
-      ];
-      this.levels = configurations.map((configuration) => ({
-        ...configuration,
-        ringPositions: getTargetRingPositions(
-          configuration.ringCount,
-          configuration.ringDriverRotation
-        ),
-      }));
       this.reset();
     }
 
     reset(levelIndex = 0) {
-      this.levelIndex = clamp(Math.trunc(levelIndex), 0, this.levels.length - 1);
+      this.levelIndex = Math.max(0, Math.trunc(levelIndex));
+      this.level = generateLevel(this.levelIndex);
       this.status = 'ready';
       this.feedbackTime = 0;
       this.successTime = 0;
@@ -3813,7 +3791,7 @@
     }
 
     get target() {
-      return this.levels[this.levelIndex];
+      return this.level;
     }
 
     angleError(angle, targetAngle, period) {
@@ -3979,7 +3957,7 @@
       ctx.font = `700 ${clamp(iris.radius * 0.105, 7, 10)}px system-ui, sans-serif`;
       ctx.fillStyle = puzzle.status === 'incorrect' ? '#ff7950' : PALETTE.amberGlow;
       ctx.fillText(
-        `TARGET ${puzzle.levelIndex + 1}/${puzzle.levels.length}  •  ${target.targetSilhouette.toUpperCase()}`,
+        `LEVEL ${puzzle.levelIndex + 1}  •  ${target.targetSilhouette.toUpperCase()}`,
         iris.centerX,
         targetY - targetRadius - 8
       );
@@ -4186,6 +4164,7 @@
       this.lastTimeBonus = 0;
       this.timerRemainingSeconds = FIRST_LEVEL_TIME_LIMIT_SECONDS;
       this.timerDeadline = null;
+      this.completionTimeoutId = null;
       this.animationFrameId = null;
 
       this.workshopRenderer = new WorkshopRenderer();
@@ -4196,11 +4175,11 @@
       this.apertureLight = new ApertureLightSystem();
       this.shadowPuzzle = new ShadowPuzzle();
       this.shadowPuzzleRenderer = new ShadowPuzzleRenderer();
-      const savedProgress = this.loadProgress(this.shadowPuzzle.levels.length);
+      const savedProgress = this.loadProgress();
       this.unlockedLevel = savedProgress.unlockedLevel;
+      this.highestCompletedLevel = savedProgress.highestCompletedLevel;
       this.bestScore = savedProgress.bestScore;
-      this.completedLevels = savedProgress.completedLevels;
-      this.startLevelIndex = this.unlockedLevel - 1;
+      this.startLevelIndex = this.highestCompletedLevel;
       this.configureCurrentLevel();
       this.timerRemainingSeconds = this.shadowPuzzle.target.timeLimitSeconds;
       this.updatePlayButtonLabel();
@@ -4652,15 +4631,15 @@
 
     startGame() {
       this.score = 0;
-      this.startLevelIndex = this.unlockedLevel - 1;
+      this.startLevelIndex = this.highestCompletedLevel;
       this.transitionTo(GameState.PLAYING);
     }
 
-    loadProgress(levelCount) {
+    loadProgress() {
       const defaultProgress = {
         unlockedLevel: 1,
+        highestCompletedLevel: 0,
         bestScore: 0,
-        completedLevels: [],
       };
 
       try {
@@ -4675,7 +4654,7 @@
             console.warn('Saved game progress is invalid; starting with fresh progress.');
             return defaultProgress;
           }
-          if (parsedProgress.version !== 1) {
+          if (parsedProgress.version !== 1 && parsedProgress.version !== 2) {
             console.warn(
               'Saved game progress has an unsupported version; starting with fresh progress.'
             );
@@ -4683,34 +4662,58 @@
           }
 
           const unlockedLevel =
-            Number.isInteger(parsedProgress.unlockedLevel) && parsedProgress.unlockedLevel >= 1
-              ? Math.min(parsedProgress.unlockedLevel, levelCount)
+            Number.isSafeInteger(parsedProgress.unlockedLevel) &&
+            parsedProgress.unlockedLevel >= 1 &&
+            parsedProgress.unlockedLevel < Number.MAX_SAFE_INTEGER
+              ? parsedProgress.unlockedLevel
               : defaultProgress.unlockedLevel;
           const bestScore =
             Number.isSafeInteger(parsedProgress.bestScore) && parsedProgress.bestScore >= 0
               ? parsedProgress.bestScore
               : defaultProgress.bestScore;
-          const completedLevels = Array.isArray(parsedProgress.completedLevels)
-            ? [
-              ...new Set(
-                parsedProgress.completedLevels.filter(
-                  (level) => Number.isInteger(level) && level >= 1 && level <= levelCount
-                )
-              ),
-            ]
-            : defaultProgress.completedLevels;
+          const savedHighest =
+            Number.isSafeInteger(parsedProgress.highestCompletedLevel) &&
+            parsedProgress.highestCompletedLevel >= 0 &&
+            parsedProgress.highestCompletedLevel < Number.MAX_SAFE_INTEGER
+              ? parsedProgress.highestCompletedLevel
+              : unlockedLevel - 1;
+          const legacyHighest = Array.isArray(parsedProgress.completedLevels)
+            ? parsedProgress.completedLevels.reduce(
+                (highest, level) =>
+                Number.isSafeInteger(level) &&
+                level >= 0 &&
+                level < Number.MAX_SAFE_INTEGER &&
+                level > highest
+                  ? level
+                  : highest,
+                0
+              )
+            : 0;
+          const highestCompletedLevel = Math.max(
+            savedHighest,
+            legacyHighest,
+            unlockedLevel - 1
+          );
 
-          return { unlockedLevel, bestScore, completedLevels };
+          return {
+            highestCompletedLevel,
+            unlockedLevel: highestCompletedLevel + 1,
+            bestScore,
+          };
         }
 
         const legacySavedLevel = window.localStorage.getItem(LEGACY_UNLOCKED_LEVEL_STORAGE_KEY);
         const legacyLevel = legacySavedLevel === null ? 1 : Number(legacySavedLevel);
+        const unlockedLevel =
+          Number.isSafeInteger(legacyLevel) &&
+          legacyLevel >= 1 &&
+          legacyLevel < Number.MAX_SAFE_INTEGER
+            ? legacyLevel
+            : defaultProgress.unlockedLevel;
         return {
           ...defaultProgress,
-          unlockedLevel:
-            Number.isInteger(legacyLevel) && legacyLevel >= 1
-              ? Math.min(legacyLevel, levelCount)
-              : defaultProgress.unlockedLevel,
+          unlockedLevel,
+          highestCompletedLevel: unlockedLevel - 1,
         };
       } catch (error) {
         console.warn('Saved game progress could not be loaded:', error);
@@ -4723,10 +4726,10 @@
         window.localStorage.setItem(
           GAME_PROGRESS_STORAGE_KEY,
           JSON.stringify({
-            version: 1,
+            version: 2,
             unlockedLevel: this.unlockedLevel,
+            highestCompletedLevel: this.highestCompletedLevel,
             bestScore: this.bestScore,
-            completedLevels: this.completedLevels,
           })
         );
         window.localStorage.removeItem(LEGACY_UNLOCKED_LEVEL_STORAGE_KEY);
@@ -4741,7 +4744,7 @@
       }
       if (this.completedLevelsValue) {
         this.completedLevelsValue.textContent =
-          `${this.completedLevels.length} / ${this.shadowPuzzle.levels.length}`;
+          String(this.highestCompletedLevel);
       }
     }
 
@@ -4751,8 +4754,8 @@
       }
 
       this.unlockedLevel = 1;
+      this.highestCompletedLevel = 0;
       this.bestScore = 0;
-      this.completedLevels = [];
       this.startLevelIndex = 0;
       this.timerDeadline = null;
       this.saveProgress();
@@ -4806,21 +4809,18 @@
     }
 
     unlockNextLevel() {
-      const nextUnlockedLevel = Math.min(
-        this.shadowPuzzle.levelIndex + 2,
-        this.shadowPuzzle.levels.length
+      this.highestCompletedLevel = Math.max(
+        this.highestCompletedLevel,
+        this.shadowPuzzle.levelIndex + 1
       );
-      if (nextUnlockedLevel <= this.unlockedLevel) {
-        return;
-      }
-      this.unlockedLevel = nextUnlockedLevel;
+      this.unlockedLevel = this.highestCompletedLevel + 1;
       this.updatePlayButtonLabel();
     }
 
     configureCurrentLevel() {
       const level = this.shadowPuzzle.target;
       this.irisShutter.configureBladeCount(level.bladeCount);
-      this.puzzleRings.configure(level.ringCount);
+      this.puzzleRings.configure(level.ringCount, level.gearToothCounts);
       this.apertureLight.reset();
     }
 
@@ -4853,10 +4853,7 @@
     }
 
     startNextLevel() {
-      if (
-        this.state !== GameState.LEVEL_COMPLETE ||
-        this.shadowPuzzle.levelIndex >= this.shadowPuzzle.levels.length - 1
-      ) {
+      if (this.state !== GameState.LEVEL_COMPLETE) {
         return false;
       }
 
@@ -4927,15 +4924,11 @@
     }
 
     updateHUD() {
-      const levels = this.shadowPuzzle.levels;
-      const levelCount = levels.length;
       const target = this.shadowPuzzle.target;
-      const solvedCount = this.completedLevels.length;
 
       if (this.hudLevelValue) {
-        const currentLevel = Math.min(this.shadowPuzzle.levelIndex + 1, levelCount);
         this.hudLevelValue.textContent =
-          `${String(currentLevel).padStart(2, '0')} / ${String(levelCount).padStart(2, '0')}`;
+          `Level ${this.shadowPuzzle.levelIndex + 1}`;
       }
       if (this.hudObjectiveValue) {
         const objective =
@@ -4943,9 +4936,7 @@
           this.shadowPuzzle.status === 'incorrect'
             ? this.shadowPuzzle.feedbackMessage
             : this.shadowPuzzle.status === 'complete'
-              ? this.shadowPuzzle.levelIndex === levelCount - 1
-                ? 'All forge patterns aligned.'
-                : 'Puzzle solved! Ready for the next level.'
+            ? 'Puzzle solved! Forging the next level...'
               : `Match the ${target.targetSilhouette} silhouette and align rings`;
         this.hudObjectiveValue.textContent = objective;
       }
@@ -4953,14 +4944,19 @@
         this.hudScoreValue.textContent = this.score.toLocaleString('en-US');
       }
       if (this.hudProgressValue) {
-        this.hudProgressValue.textContent = `${solvedCount} / ${levelCount} solved`;
+        const alignment = Math.round(
+          this.shadowPuzzle.alignmentProgress(this.irisShutter, this.puzzleRings) * 100
+        );
+        this.hudProgressValue.textContent = `${alignment}% aligned`;
+        if (this.hudProgressBar) {
+          this.hudProgressBar.setAttribute('aria-valuenow', String(alignment));
+        }
+        if (this.hudProgressFill) {
+          this.hudProgressFill.style.width = `${alignment}%`;
+        }
       }
       if (this.hudProgressBar) {
-        this.hudProgressBar.setAttribute('aria-valuemax', String(levelCount));
-        this.hudProgressBar.setAttribute('aria-valuenow', String(solvedCount));
-      }
-      if (this.hudProgressFill) {
-        this.hudProgressFill.style.width = `${(solvedCount / levelCount) * 100}%`;
+        this.hudProgressBar.setAttribute('aria-valuemax', '100');
       }
     }
 
@@ -5058,6 +5054,10 @@
 
     completeLevel() {
       this.transitionTo(GameState.LEVEL_COMPLETE);
+      this.completionTimeoutId = window.setTimeout(() => {
+        this.completionTimeoutId = null;
+        this.startNextLevel();
+      }, AUTO_ADVANCE_DELAY_MS);
     }
 
     gameOver() {
@@ -5078,6 +5078,10 @@
       const previousState = this.state;
       if (previousState === nextState) {
         return true;
+      }
+      if (nextState !== GameState.LEVEL_COMPLETE && this.completionTimeoutId !== null) {
+        window.clearTimeout(this.completionTimeoutId);
+        this.completionTimeoutId = null;
       }
 
       this.state = nextState;
@@ -5202,8 +5206,6 @@
       const retryLabel = this.retryButton ? this.retryButton.querySelector('span') : null;
       const completed = outcome === GameState.LEVEL_COMPLETE;
       const gameOver = outcome === GameState.GAME_OVER;
-      const hasNextLevel =
-        this.shadowPuzzle.levelIndex < this.shadowPuzzle.levels.length - 1;
       if (title) {
         title.textContent = completed ? 'Puzzle Solved!' : 'The Forge Has Gone Dark';
       }
@@ -5214,7 +5216,7 @@
         retryLabel.textContent = completed ? 'Replay Level' : 'Retry Level';
       }
       if (this.nextLevelButton) {
-        this.nextLevelButton.hidden = !completed || !hasNextLevel;
+        this.nextLevelButton.hidden = !completed;
       }
       if (this.completionContent) {
         this.completionContent.hidden = !completed;
@@ -5235,9 +5237,7 @@
         const seconds = remainingSeconds % 60;
         if (this.completionMessage) {
           this.completionMessage.textContent =
-            hasNextLevel
-              ? `${this.shadowPuzzle.target.targetSilhouette} aligned. The forge is yours.`
-              : 'Every pattern forged. The forge is yours.';
+            `${this.shadowPuzzle.target.targetSilhouette} aligned. The next pattern is forming.`;
         }
         if (this.completionPuzzleScore) {
           this.completionPuzzleScore.textContent =
@@ -5444,7 +5444,6 @@
         this.irisShutter.shapeDepth
       );
       if (this.state === GameState.PLAYING) {
-        const previousPuzzleStatus = this.shadowPuzzle.status;
         const puzzleEvent = this.shadowPuzzle.update(deltaSeconds);
         if (puzzleEvent === 'complete') {
           this.lastPuzzleScore = LEVEL_COMPLETION_SCORE;
@@ -5452,16 +5451,12 @@
             Math.floor(this.timerRemainingSeconds) * TIME_BONUS_PER_SECOND;
           this.score += this.lastPuzzleScore + this.lastTimeBonus;
           this.unlockNextLevel();
-          const completedLevel = this.shadowPuzzle.levelIndex + 1;
-          if (!this.completedLevels.includes(completedLevel)) {
-            this.completedLevels.push(completedLevel);
-          }
           this.bestScore = Math.max(this.bestScore, this.score);
           this.saveProgress();
           this.updateProgressSummary();
           this.updateHUD();
           this.completeLevel();
-        } else if (this.shadowPuzzle.status !== previousPuzzleStatus) {
+        } else {
           this.updateHUD();
         }
       }
