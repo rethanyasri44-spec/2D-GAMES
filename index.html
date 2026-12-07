@@ -14,6 +14,10 @@
       tabindex="-1"
     ></canvas>
 
+    <div id="level-transition" class="level-transition" aria-hidden="true" hidden>
+      <span>Level <strong id="level-transition-value">2</strong></span>
+    </div>
+
     <div id="game-hud" class="game-hud" role="region" aria-label="Game status" hidden>
       <div class="hud-cell hud-level">
         <span class="hud-label">Level · <span id="hud-difficulty-value">Normal</span></span>
@@ -29,6 +33,7 @@
       <div class="hud-cell hud-score">
         <span class="hud-label">Score</span>
         <strong id="hud-score-value">0</strong>
+        <small id="hud-streak-value" class="hud-streak-value">Streak x0</small>
       </div>
 
       <div id="countdown-timer" class="hud-cell countdown-timer" role="timer" aria-label="Time remaining">
@@ -276,6 +281,11 @@
               <span>Remaining time bonus</span>
               <strong id="completion-time-bonus">+0</strong>
               <small id="completion-time-remaining">0:00 remaining</small>
+            </div>
+            <div class="completion-stat">
+              <span>Streak & milestone</span>
+              <strong id="completion-reward-bonus">+0</strong>
+              <small id="completion-reward-detail">Streak x0</small>
             </div>
             <div class="completion-stat completion-stat-total">
               <span>Score earned</span>

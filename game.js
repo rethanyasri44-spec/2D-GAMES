@@ -6,6 +6,10 @@
   const LOW_TIME_WARNING_SECONDS = 15;
   const LEVEL_COMPLETION_SCORE = 100;
   const TIME_BONUS_PER_SECOND = 10;
+  const STREAK_BONUS_PER_LEVEL = 25;
+  const MAX_STREAK_BONUS = 250;
+  const LEVEL_MILESTONE_INTERVAL = 5;
+  const LEVEL_MILESTONE_BONUS = 250;
   const AUTO_ADVANCE_DELAY_MS = 2200;
   const GAME_PROGRESS_STORAGE_KEY = 'cinder-aperture-progress';
   const LEGACY_UNLOCKED_LEVEL_STORAGE_KEY = 'cinder-aperture-unlocked-level';
@@ -4335,6 +4339,7 @@
       this.hudObjectiveValue = document.getElementById('hud-objective-value');
       this.hudInstructions = document.getElementById('hud-instructions');
       this.hudScoreValue = document.getElementById('hud-score-value');
+      this.hudStreakValue = document.getElementById('hud-streak-value');
       this.hudProgressValue = document.getElementById('hud-progress-value');
       this.hudProgressBar = document.getElementById('hud-progress-bar');
       this.hudProgressFill = document.getElementById('hud-progress-fill');
@@ -4354,6 +4359,8 @@
       this.completionPuzzleScore = document.getElementById('completion-puzzle-score');
       this.completionTimeBonus = document.getElementById('completion-time-bonus');
       this.completionTimeRemaining = document.getElementById('completion-time-remaining');
+      this.completionRewardBonus = document.getElementById('completion-reward-bonus');
+      this.completionRewardDetail = document.getElementById('completion-reward-detail');
       this.completionEarned = document.getElementById('completion-earned');
       this.gameOverContent = document.getElementById('game-over-content');
       this.gameOverScore = document.getElementById('game-over-score');
@@ -4383,8 +4390,11 @@
       this.lastTimestamp = 0;
       this.elapsedSeconds = 0;
       this.score = 0;
+      this.currentStreak = 0;
       this.lastPuzzleScore = 0;
       this.lastTimeBonus = 0;
+      this.lastStreakBonus = 0;
+      this.lastMilestoneBonus = 0;
       this.timerRemainingSeconds = DIFFICULTY_PROFILES.normal.baseTimeLimitSeconds;
       this.timerDeadline = null;
       this.completionTimeoutId = null;
@@ -4399,6 +4409,8 @@
       this.apertureLight = new ApertureLightSystem();
       this.shadowPuzzle = new ShadowPuzzle();
       this.shadowPuzzleRenderer = new ShadowPuzzleRenderer();
+      this.levelTransition = document.getElementById('level-transition');
+      this.levelTransitionValue = document.getElementById('level-transition-value');
       const savedProgress = this.loadProgress();
       this.unlockedLevel = savedProgress.unlockedLevel;
       this.highestCompletedLevel = savedProgress.highestCompletedLevel;
@@ -4618,6 +4630,11 @@
       document.querySelectorAll('[data-close-panel]').forEach((button) => {
         button.addEventListener('click', () => this.closeOpenPanel());
       });
+      if (this.levelTransition) {
+        this.levelTransition.addEventListener('animationend', () => {
+          this.levelTransition.hidden = true;
+        });
+      }
 
       if (this.particlesToggle) {
         this.particlesToggle.addEventListener('change', () => {
@@ -4909,6 +4926,7 @@
 
     startGame() {
       this.score = 0;
+      this.currentStreak = 0;
       this.startLevelIndex = this.highestCompletedLevel;
       this.transitionTo(GameState.PLAYING);
     }
@@ -5090,6 +5108,7 @@
       this.unlockedLevel = 1;
       this.highestCompletedLevel = 0;
       this.bestScore = 0;
+      this.currentStreak = 0;
       this.startLevelIndex = 0;
       this.timerDeadline = null;
       this.saveProgress();
@@ -5143,12 +5162,15 @@
     }
 
     unlockNextLevel() {
+      const completedLevel = this.shadowPuzzle.levelIndex + 1;
+      const newlyCompleted = completedLevel > this.highestCompletedLevel;
       this.highestCompletedLevel = Math.max(
         this.highestCompletedLevel,
-        this.shadowPuzzle.levelIndex + 1
+        completedLevel
       );
       this.unlockedLevel = this.highestCompletedLevel + 1;
       this.updatePlayButtonLabel();
+      return newlyCompleted;
     }
 
     configureCurrentLevel() {
@@ -5167,6 +5189,8 @@
       this.timerDeadline = null;
       this.lastPuzzleScore = 0;
       this.lastTimeBonus = 0;
+      this.lastStreakBonus = 0;
+      this.lastMilestoneBonus = 0;
       this.puzzleInteraction.reset();
       this.shutterGearTrain.reset();
       this.shadowPuzzle.reset(this.shadowPuzzle.levelIndex);
@@ -5200,10 +5224,22 @@
       this.timerRemainingSeconds = this.shadowPuzzle.target.timeLimitSeconds;
       this.lastPuzzleScore = 0;
       this.lastTimeBonus = 0;
+      this.lastStreakBonus = 0;
+      this.lastMilestoneBonus = 0;
       this.startLevelIndex = nextLevelIndex;
       this.updateHUD();
       this.transitionTo(GameState.PLAYING);
+      this.showLevelTransition(nextLevelIndex + 1);
       return true;
+    }
+
+    showLevelTransition(levelNumber) {
+      if (!this.levelTransition || !this.levelTransitionValue) {
+        return;
+      }
+
+      this.levelTransitionValue.textContent = String(levelNumber);
+      this.levelTransition.hidden = false;
     }
 
     replayCompletedLevel() {
@@ -5219,6 +5255,8 @@
       this.timerRemainingSeconds = this.shadowPuzzle.target.timeLimitSeconds;
       this.lastPuzzleScore = 0;
       this.lastTimeBonus = 0;
+      this.lastStreakBonus = 0;
+      this.lastMilestoneBonus = 0;
       this.updateHUD();
       this.transitionTo(GameState.PLAYING);
       return true;
@@ -5233,6 +5271,8 @@
       this.timerDeadline = null;
       this.lastPuzzleScore = 0;
       this.lastTimeBonus = 0;
+      this.lastStreakBonus = 0;
+      this.lastMilestoneBonus = 0;
       this.puzzleInteraction.reset();
       this.shutterGearTrain.reset();
       this.shadowPuzzle.reset(failedLevelIndex);
@@ -5247,8 +5287,11 @@
     resetRun(levelIndex = this.startLevelIndex) {
       this.elapsedSeconds = 0;
       this.score = 0;
+      this.currentStreak = 0;
       this.lastPuzzleScore = 0;
       this.lastTimeBonus = 0;
+      this.lastStreakBonus = 0;
+      this.lastMilestoneBonus = 0;
       this.puzzleInteraction.reset();
       this.shutterGearTrain.reset();
       this.shadowPuzzle.reset(levelIndex);
@@ -5308,6 +5351,9 @@
       }
       if (this.hudScoreValue) {
         this.hudScoreValue.textContent = this.score.toLocaleString('en-US');
+      }
+      if (this.hudStreakValue) {
+        this.hudStreakValue.textContent = `Streak x${this.currentStreak}`;
       }
       if (this.hudProgressValue) {
         const alignment = Math.round(
@@ -5584,6 +5630,7 @@
 
     gameOver() {
       this.audio.playEffect('failure');
+      this.currentStreak = 0;
       this.transitionTo(GameState.GAME_OVER);
     }
 
@@ -5603,6 +5650,13 @@
       }
       if (nextState !== GameState.PLAYING) {
         this.clearHint();
+      }
+      if (
+        nextState !== GameState.PLAYING &&
+        nextState !== GameState.PAUSED &&
+        this.levelTransition
+      ) {
+        this.levelTransition.hidden = true;
       }
       if (nextState !== GameState.LEVEL_COMPLETE && this.completionTimeoutId !== null) {
         window.clearTimeout(this.completionTimeoutId);
@@ -5781,7 +5835,24 @@
         }
         if (this.completionEarned) {
           this.completionEarned.textContent =
-            `+${(this.lastPuzzleScore + this.lastTimeBonus).toLocaleString('en-US')}`;
+            `+${(
+              this.lastPuzzleScore +
+              this.lastTimeBonus +
+              this.lastStreakBonus +
+              this.lastMilestoneBonus
+            ).toLocaleString('en-US')}`;
+        }
+        if (this.completionRewardBonus) {
+          this.completionRewardBonus.textContent =
+            `+${(this.lastStreakBonus + this.lastMilestoneBonus).toLocaleString('en-US')}`;
+        }
+        if (this.completionRewardDetail) {
+          const milestoneDetail =
+            this.lastMilestoneBonus > 0
+              ? ` · +${this.lastMilestoneBonus.toLocaleString('en-US')} milestone`
+              : '';
+          this.completionRewardDetail.textContent =
+            `Streak x${this.currentStreak}${milestoneDetail}`;
         }
         this.renderCompletionSilhouette();
       }
@@ -5980,8 +6051,22 @@
           this.lastPuzzleScore = LEVEL_COMPLETION_SCORE;
           this.lastTimeBonus =
             Math.floor(this.timerRemainingSeconds) * TIME_BONUS_PER_SECOND;
-          this.score += this.lastPuzzleScore + this.lastTimeBonus;
-          this.unlockNextLevel();
+          this.currentStreak += 1;
+          this.lastStreakBonus = Math.min(
+            this.currentStreak * STREAK_BONUS_PER_LEVEL,
+            MAX_STREAK_BONUS
+          );
+          const newlyCompletedLevel = this.unlockNextLevel();
+          this.lastMilestoneBonus =
+            newlyCompletedLevel &&
+            this.highestCompletedLevel % LEVEL_MILESTONE_INTERVAL === 0
+              ? LEVEL_MILESTONE_BONUS
+              : 0;
+          this.score +=
+            this.lastPuzzleScore +
+            this.lastTimeBonus +
+            this.lastStreakBonus +
+            this.lastMilestoneBonus;
           this.bestScore = Math.max(this.bestScore, this.score);
           this.saveProgress();
           this.updateProgressSummary();
