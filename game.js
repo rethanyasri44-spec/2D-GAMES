@@ -3,7 +3,6 @@
 (() => {
   const GAME_TITLE = 'Cinder Aperture';
   const MAX_DEVICE_PIXEL_RATIO = 2;
-  const FIRST_LEVEL_TIME_LIMIT_SECONDS = 120;
   const LOW_TIME_WARNING_SECONDS = 15;
   const LEVEL_COMPLETION_SCORE = 100;
   const TIME_BONUS_PER_SECOND = 10;
@@ -11,7 +10,53 @@
   const GAME_PROGRESS_STORAGE_KEY = 'cinder-aperture-progress';
   const LEGACY_UNLOCKED_LEVEL_STORAGE_KEY = 'cinder-aperture-unlocked-level';
   const SHUTTER_BLADE_COUNTS = Object.freeze([6, 8, 10, 12]);
-  const PUZZLE_RING_COUNTS = Object.freeze([2, 3, 4, 5, 6]);
+  const DIFFICULTY_PROFILES = Object.freeze({
+    easy: Object.freeze({
+      label: 'Easy',
+      description: 'Gentle pace, fewer blades, and plenty of time.',
+      rotationLevel: 3,
+      shapeLevel: 6,
+      ringsLevel: 10,
+      bladeLevelsPerStep: 8,
+      openingLevelsPerStep: 5,
+      shapeLevelsPerStep: 5,
+      gearLevelsPerStep: 8,
+      maxBladeIndex: 2,
+      maxRingCount: 4,
+      baseTimeLimitSeconds: 240,
+      rotationRampLevels: 8,
+    }),
+    normal: Object.freeze({
+      label: 'Normal',
+      description: 'A steady introduction to each puzzle mechanic.',
+      rotationLevel: 2,
+      shapeLevel: 4,
+      ringsLevel: 7,
+      bladeLevelsPerStep: 4,
+      openingLevelsPerStep: 3,
+      shapeLevelsPerStep: 4,
+      gearLevelsPerStep: 5,
+      maxBladeIndex: 3,
+      maxRingCount: 6,
+      baseTimeLimitSeconds: 210,
+      rotationRampLevels: 6,
+    }),
+    challenging: Object.freeze({
+      label: 'Challenging',
+      description: 'Mechanics arrive sooner, with faster puzzle growth.',
+      rotationLevel: 2,
+      shapeLevel: 3,
+      ringsLevel: 5,
+      bladeLevelsPerStep: 3,
+      openingLevelsPerStep: 2,
+      shapeLevelsPerStep: 3,
+      gearLevelsPerStep: 4,
+      maxBladeIndex: 3,
+      maxRingCount: 6,
+      baseTimeLimitSeconds: 180,
+      rotationRampLevels: 5,
+    }),
+  });
   const APERTURE_OPENINGS = Object.freeze([
     0.08, 0.16, 0.24, 0.32, 0.4, 0.48, 0.56, 0.64, 0.72, 0.8,
   ]);
@@ -70,6 +115,7 @@
   });
   const RING_GEAR_TOOTH_COUNTS = Object.freeze([18, 24, 30, 36, 42, 48]);
   const RING_RADIUS_LAYOUTS = Object.freeze({
+    1: Object.freeze([0.8]),
     2: Object.freeze([0.52, 0.8]),
     3: Object.freeze([0.4, 0.6, 0.8]),
     4: Object.freeze([0.34, 0.49, 0.64, 0.79]),
@@ -128,7 +174,11 @@
   }
 
   function getRingRatios(ringCount, gearToothCounts = RING_GEAR_TOOTH_COUNTS) {
-    if (!Number.isInteger(ringCount) || !RING_RADIUS_LAYOUTS[ringCount]) {
+    if (
+      !Number.isInteger(ringCount) ||
+      ringCount < 0 ||
+      (ringCount > 0 && !RING_RADIUS_LAYOUTS[ringCount])
+    ) {
       throw new RangeError(`Unsupported puzzle ring count: ${ringCount}`);
     }
     if (
@@ -141,7 +191,7 @@
       throw new RangeError(`Unsupported puzzle gear configuration for ${ringCount} rings.`);
     }
 
-    const ratios = [1];
+    const ratios = ringCount === 0 ? [] : [1];
     for (let index = 1; index < ringCount; index += 1) {
       ratios.push(
         -ratios[index - 1] *
@@ -155,39 +205,110 @@
     return getRingRatios(ringCount, gearToothCounts).map((ratio) => ratio * driverRotation);
   }
 
-  function generateLevel(levelIndex) {
+  function generateLevel(levelIndex, difficulty = 'normal') {
+    const profile = DIFFICULTY_PROFILES[difficulty];
+    if (!profile) {
+      throw new RangeError(`Unsupported game difficulty: ${difficulty}`);
+    }
+
     const levelNumber = levelIndex + 1;
-    const bladeCount =
-      SHUTTER_BLADE_COUNTS[
-        (levelIndex * 3 + Math.floor(levelIndex / 4)) % SHUTTER_BLADE_COUNTS.length
-      ];
-    const ringCount =
-      PUZZLE_RING_COUNTS[
-        (levelIndex * 2 + Math.floor(levelIndex / 5)) % PUZZLE_RING_COUNTS.length
-      ];
+    const bladeIndex = Math.min(
+      profile.maxBladeIndex,
+      Math.floor((levelNumber - 1) / profile.bladeLevelsPerStep)
+    );
+    const bladeCount = SHUTTER_BLADE_COUNTS[bladeIndex];
+    const rotationEnabled = levelNumber >= profile.rotationLevel;
+    const shapeEnabled = levelNumber >= profile.shapeLevel;
+    const ringsEnabled = levelNumber >= profile.ringsLevel;
+    const ringCount = ringsEnabled
+      ? Math.min(
+          profile.maxRingCount,
+          1 + Math.floor((levelNumber - profile.ringsLevel) / profile.gearLevelsPerStep)
+        )
+      : 0;
+    const previousRingCount =
+      ringsEnabled && levelNumber > profile.ringsLevel
+        ? Math.min(
+            profile.maxRingCount,
+            1 +
+              Math.floor(
+                (levelNumber - 1 - profile.ringsLevel) / profile.gearLevelsPerStep
+              )
+          )
+        : 0;
+    const newGearConnection = ringCount > previousRingCount && ringCount > 1;
     const gearToothCounts = Array.from({ length: ringCount }, (_, index) => {
       const gearIndex =
         (levelIndex * 5 + index * 2 + Math.floor(levelIndex / 3)) %
         RING_GEAR_TOOTH_COUNTS.length;
       return RING_GEAR_TOOTH_COUNTS[gearIndex];
     });
-    const driverRotation = ((levelIndex + 1) * GOLDEN_ANGLE + 0.37) % (Math.PI * 2);
-    const rotation =
-      ((levelIndex + 1) * GOLDEN_ANGLE * 0.618033988749895 + 0.19) %
-      ((Math.PI * 2) / bladeCount);
+    const openingSteps = Math.min(
+      7,
+      1 + Math.floor((levelNumber - 1) / profile.openingLevelsPerStep)
+    );
+    const openingDirection = levelNumber % 2 === 0 ? 1 : -1;
+    const openingIndex = clamp(
+      8 + openingDirection * openingSteps,
+      0,
+      APERTURE_OPENINGS.length - 1
+    );
+    const shapeSteps = Math.min(
+      2,
+      1 + Math.floor((levelNumber - profile.shapeLevel) / profile.shapeLevelsPerStep)
+    );
+    const shapeDirection = levelNumber % 2 === 0 ? 1 : -1;
+    const shapeIndex = shapeEnabled
+      ? clamp(2 + shapeDirection * shapeSteps, 0, APERTURE_SHAPES.length - 1)
+      : 2;
+    const rotationProgress = Math.min(
+      1,
+      (levelNumber - profile.rotationLevel + 1) / profile.rotationRampLevels
+    );
+    const rotationPhase = Math.sin((levelIndex + 1) * GOLDEN_ANGLE * 0.618033988749895);
+    const rotation = rotationEnabled
+      ? rotationPhase * ((Math.PI * 2) / bladeCount) * 0.42 * rotationProgress
+      : 0;
+    const gearProgress = Math.max(0, levelNumber - profile.ringsLevel + 1);
+    const driverRotation = ringsEnabled
+      ? Math.sin((levelIndex + 1) * GOLDEN_ANGLE) *
+        Math.min(Math.PI, 0.2 + gearProgress * 0.12)
+      : 0;
+    const mechanicIntroduction =
+      levelNumber === profile.rotationLevel
+        ? 'New: shutter rotation'
+        : levelNumber === profile.shapeLevel
+          ? 'New: shutter shape'
+          : levelNumber === profile.ringsLevel
+            ? 'New: puzzle rings'
+            : newGearConnection
+              ? 'New: connected ring gears'
+              : '';
+    const timeLimitSeconds =
+      profile.baseTimeLimitSeconds +
+      bladeIndex * 15 +
+      Math.max(0, ringCount - 1) * 25;
 
     return {
       targetSilhouette: `${SILHOUETTE_NAMES[levelIndex % SILHOUETTE_NAMES.length]} ${levelNumber}`,
       apertureConfiguration: {
-        opening: APERTURE_OPENINGS[(levelIndex * 7) % APERTURE_OPENINGS.length],
+        opening: APERTURE_OPENINGS[openingIndex],
         rotation,
-        shapeDepth: APERTURE_SHAPES[(levelIndex * 3) % APERTURE_SHAPES.length],
+        shapeDepth: APERTURE_SHAPES[shapeIndex],
       },
       bladeCount,
       ringCount,
       gearToothCounts,
       ringDriverRotation: driverRotation,
-      timeLimitSeconds: Math.max(60, 120 - Math.floor(levelIndex / 2) * 5),
+      timeLimitSeconds,
+      difficulty,
+      mechanicIntroduction,
+      mechanics: {
+        rotation: rotationEnabled,
+        shape: shapeEnabled,
+        rings: ringsEnabled,
+        gears: ringCount > 1,
+      },
       ringPositions: getTargetRingPositions(ringCount, driverRotation, gearToothCounts),
     };
   }
@@ -3793,14 +3914,19 @@
       this.reset();
     }
 
-    reset(levelIndex = 0) {
+    reset(levelIndex = 0, difficulty = this.difficulty || 'normal') {
+      if (!DIFFICULTY_PROFILES[difficulty]) {
+        throw new RangeError(`Unsupported game difficulty: ${difficulty}`);
+      }
+
+      this.difficulty = difficulty;
       this.levelIndex = Math.max(0, Math.trunc(levelIndex));
-      this.level = generateLevel(this.levelIndex);
+      this.level = generateLevel(this.levelIndex, this.difficulty);
       this.status = 'ready';
       this.feedbackTime = 0;
       this.successTime = 0;
       this.lastEvaluation = null;
-      this.feedbackMessage = 'Match the target silhouette and align every ring.';
+      this.feedbackMessage = 'Match the target aperture.';
     }
 
     get target() {
@@ -3816,18 +3942,24 @@
     evaluate(iris, puzzleRings) {
       const target = this.target;
       const aperture = target.apertureConfiguration;
+      const mechanics = target.mechanics;
       const period = (Math.PI * 2) / iris.bladeCount;
       const rotationTolerance = 0.07;
       const conditions = {
         openingSetting: Math.abs(iris.targetOpening - aperture.opening) <= 0.005,
         openingSettled: Math.abs(iris.opening - aperture.opening) <= 0.06,
-        shapeSetting: Math.abs(iris.targetShapeDepth - aperture.shapeDepth) <= 0.005,
-        shapeSettled: Math.abs(iris.shapeDepth - aperture.shapeDepth) <= 0.1,
+        shapeSetting:
+          !mechanics.shape ||
+          Math.abs(iris.targetShapeDepth - aperture.shapeDepth) <= 0.005,
+        shapeSettled:
+          !mechanics.shape || Math.abs(iris.shapeDepth - aperture.shapeDepth) <= 0.1,
         rotationSetting:
+          !mechanics.rotation ||
           this.angleError(iris.targetRotation, aperture.rotation, period) <= 0.005,
         rotationSettled:
+          !mechanics.rotation ||
           this.angleError(iris.rotation, aperture.rotation, period) <= rotationTolerance,
-        ringPositions: puzzleRings.matches(target.ringPositions),
+        ringPositions: !mechanics.rings || puzzleRings.matches(target.ringPositions),
       };
 
       return {
@@ -3843,6 +3975,7 @@
     alignmentProgress(iris, puzzleRings) {
       const target = this.target;
       const aperture = target.apertureConfiguration;
+      const mechanics = target.mechanics;
       const period = (Math.PI * 2) / iris.bladeCount;
       const closeness = (error, range) => 1 - clamp(error / range, 0, 1);
       const openingError = Math.max(
@@ -3857,8 +3990,12 @@
         this.angleError(iris.targetRotation, aperture.rotation, period),
         this.angleError(iris.rotation, aperture.rotation, period)
       );
-      const ringProgress = puzzleRings.rings.length === target.ringPositions.length
-        ? puzzleRings.rings.reduce((total, ring, index) => {
+      let ringProgress = 0;
+      if (puzzleRings.rings.length === target.ringPositions.length) {
+        if (puzzleRings.rings.length === 0) {
+          ringProgress = 1;
+        } else {
+          ringProgress = puzzleRings.rings.reduce((total, ring, index) => {
             const targetError = puzzleRings.shortestAngleDelta(
               puzzleRings.targetDriverRotation * ring.ratio - target.ringPositions[index]
             );
@@ -3866,15 +4003,20 @@
               puzzleRings.driverRotation * ring.ratio - target.ringPositions[index]
             );
             return total + closeness(Math.max(Math.abs(targetError), Math.abs(currentError)), 0.45);
-          }, 0) / puzzleRings.rings.length
-        : 0;
-
-      return (
-        closeness(openingError, 0.3) +
-        closeness(shapeError, 0.5) +
-        closeness(rotationError, period * 0.35) +
-        ringProgress
-      ) / 4;
+          }, 0) / puzzleRings.rings.length;
+        }
+      }
+      const progress = [closeness(openingError, 0.3)];
+      if (mechanics.shape) {
+        progress.push(closeness(shapeError, 0.5));
+      }
+      if (mechanics.rotation) {
+        progress.push(closeness(rotationError, period * 0.35));
+      }
+      if (mechanics.rings) {
+        progress.push(ringProgress);
+      }
+      return progress.reduce((total, value) => total + value, 0) / progress.length;
     }
 
     submit(iris, puzzleRings) {
@@ -3894,19 +4036,23 @@
       this.status = 'incorrect';
       this.feedbackTime = 1.1;
       const conditions = this.lastEvaluation.conditions;
+      const mechanics = this.target.mechanics;
       const apertureMatched =
         conditions.openingSetting &&
         conditions.openingSettled &&
-        conditions.shapeSetting &&
-        conditions.shapeSettled &&
-        conditions.rotationSetting &&
-        conditions.rotationSettled;
-      if (apertureMatched) {
+        (!mechanics.shape || (conditions.shapeSetting && conditions.shapeSettled)) &&
+        (!mechanics.rotation ||
+          (conditions.rotationSetting && conditions.rotationSettled));
+      if (apertureMatched && mechanics.rings) {
         this.feedbackMessage = 'Aperture aligned. Align every puzzle ring.';
-      } else if (conditions.ringPositions) {
+      } else if (mechanics.rings && conditions.ringPositions && !apertureMatched) {
         this.feedbackMessage = 'Rings aligned. Match the target aperture.';
+      } else if (apertureMatched) {
+        this.feedbackMessage = 'Match the target aperture.';
       } else {
-        this.feedbackMessage = 'Align the aperture and every puzzle ring.';
+        this.feedbackMessage = mechanics.rings
+          ? 'Align the aperture and every puzzle ring.'
+          : 'Match the target aperture.';
       }
       return false;
     }
@@ -3916,7 +4062,7 @@
         this.feedbackTime -= deltaSeconds;
         if (this.feedbackTime <= 0) {
           this.status = 'ready';
-          this.feedbackMessage = 'Match the target silhouette and align every ring.';
+          this.feedbackMessage = 'Match the target aperture.';
         }
       } else if (this.status === 'success') {
         this.successTime += deltaSeconds;
@@ -4177,6 +4323,7 @@
       this.hintButton = document.getElementById('hint-button');
       this.apertureDecreaseButton = document.getElementById('aperture-decrease-button');
       this.apertureIncreaseButton = document.getElementById('aperture-increase-button');
+      this.shapeControlGroup = document.getElementById('shape-control-group');
       this.shapeDecreaseButton = document.getElementById('shape-decrease-button');
       this.shapeIncreaseButton = document.getElementById('shape-increase-button');
       this.pauseButton = document.getElementById('pause-button');
@@ -4184,7 +4331,9 @@
       this.countdownTimer = document.getElementById('countdown-timer');
       this.countdownValue = document.getElementById('countdown-value');
       this.hudLevelValue = document.getElementById('hud-level-value');
+      this.hudDifficultyValue = document.getElementById('hud-difficulty-value');
       this.hudObjectiveValue = document.getElementById('hud-objective-value');
+      this.hudInstructions = document.getElementById('hud-instructions');
       this.hudScoreValue = document.getElementById('hud-score-value');
       this.hudProgressValue = document.getElementById('hud-progress-value');
       this.hudProgressBar = document.getElementById('hud-progress-bar');
@@ -4211,6 +4360,8 @@
       this.bestScoreValue = document.getElementById('best-score-value');
       this.completedLevelsValue = document.getElementById('completed-levels-value');
       this.resetProgressButton = document.getElementById('reset-progress-button');
+      this.difficultySelect = document.getElementById('difficulty-select');
+      this.difficultyDescription = document.getElementById('difficulty-description');
       this.particlesToggle = document.getElementById('particles-toggle');
       this.motionToggle = document.getElementById('motion-toggle');
       this.soundToggle = document.getElementById('sound-toggle');
@@ -4234,7 +4385,7 @@
       this.score = 0;
       this.lastPuzzleScore = 0;
       this.lastTimeBonus = 0;
-      this.timerRemainingSeconds = FIRST_LEVEL_TIME_LIMIT_SECONDS;
+      this.timerRemainingSeconds = DIFFICULTY_PROFILES.normal.baseTimeLimitSeconds;
       this.timerDeadline = null;
       this.completionTimeoutId = null;
       this.animationFrameId = null;
@@ -4252,11 +4403,14 @@
       this.unlockedLevel = savedProgress.unlockedLevel;
       this.highestCompletedLevel = savedProgress.highestCompletedLevel;
       this.bestScore = savedProgress.bestScore;
+      this.difficulty = savedProgress.difficulty;
       this.startLevelIndex = this.highestCompletedLevel;
+      this.shadowPuzzle.reset(this.startLevelIndex, this.difficulty);
       this.configureCurrentLevel();
       this.timerRemainingSeconds = this.shadowPuzzle.target.timeLimitSeconds;
       this.updatePlayButtonLabel();
       this.updateProgressSummary();
+      this.updateDifficultyControls();
       this.updateAudioControls();
 
       this.handleResize = this.resizeCanvas.bind(this);
@@ -4316,12 +4470,18 @@
             if (!this.activateSelectedPuzzleObject()) {
               this.submitShadowPuzzle();
             }
-          } else if (event.key.toLowerCase() === 'q') {
+          } else if (
+            event.key.toLowerCase() === 'q' &&
+            this.shadowPuzzle.target.mechanics.rotation
+          ) {
             this.puzzleInteraction.select(-1);
             this.irisShutter.isSelected = true;
             this.irisShutter.rotateBy(-Math.PI / 12);
             this.audio.playEffect('shutter');
-          } else if (event.key.toLowerCase() === 'e') {
+          } else if (
+            event.key.toLowerCase() === 'e' &&
+            this.shadowPuzzle.target.mechanics.rotation
+          ) {
             this.puzzleInteraction.select(-1);
             this.irisShutter.isSelected = true;
             this.irisShutter.rotateBy(Math.PI / 12);
@@ -4339,11 +4499,17 @@
             this.puzzleInteraction.select(-1);
             this.irisShutter.adjustOpening(0.08);
             this.audio.playEffect('shutter');
-          } else if (event.key.toLowerCase() === 'w') {
+          } else if (
+            event.key.toLowerCase() === 'w' &&
+            this.shadowPuzzle.target.mechanics.shape
+          ) {
             this.puzzleInteraction.select(-1);
             this.irisShutter.adjustShape(0.25);
             this.audio.playEffect('shutter');
-          } else if (event.key.toLowerCase() === 's') {
+          } else if (
+            event.key.toLowerCase() === 's' &&
+            this.shadowPuzzle.target.mechanics.shape
+          ) {
             this.puzzleInteraction.select(-1);
             this.irisShutter.adjustShape(-0.25);
             this.audio.playEffect('shutter');
@@ -4443,6 +4609,11 @@
       if (this.resetProgressButton) {
         this.resetProgressButton.addEventListener('click', () => this.resetProgress());
       }
+      if (this.difficultySelect) {
+        this.difficultySelect.addEventListener('change', () => {
+          this.setDifficulty(this.difficultySelect.value);
+        });
+      }
 
       document.querySelectorAll('[data-close-panel]').forEach((button) => {
         button.addEventListener('click', () => this.closeOpenPanel());
@@ -4515,13 +4686,17 @@
           return;
         }
         this.puzzleRings.hoveredIndex = -1;
-        const previousShutterRotation = this.irisShutter.targetRotation;
-        if (this.irisShutter.movePointer(point.x, point.y, event.pointerId)) {
-          if (this.irisShutter.targetRotation !== previousShutterRotation) {
-            this.audio.playEffect('shutter');
+        if (this.shadowPuzzle.target.mechanics.rotation) {
+          const previousShutterRotation = this.irisShutter.targetRotation;
+          if (this.irisShutter.movePointer(point.x, point.y, event.pointerId)) {
+            if (this.irisShutter.targetRotation !== previousShutterRotation) {
+              this.audio.playEffect('shutter');
+            }
+            this.canvas.style.cursor = 'grabbing';
+            return;
           }
-          this.canvas.style.cursor = 'grabbing';
-          return;
+        } else {
+          this.irisShutter.isHovered = false;
         }
         if (
           this.shadowPuzzleRenderer.containsCheckButton(point.x, point.y, this.irisShutter)
@@ -4529,7 +4704,7 @@
           this.canvas.style.cursor = this.shadowPuzzle.status === 'success' ? 'default' : 'pointer';
           return;
         }
-        if (this.irisShutter.isHovered) {
+        if (this.shadowPuzzle.target.mechanics.rotation && this.irisShutter.isHovered) {
           this.canvas.style.cursor = 'grab';
           return;
         }
@@ -4577,7 +4752,10 @@
           this.canvas.style.cursor = 'grabbing';
           return;
         }
-        if (this.irisShutter.beginPointer(point.x, point.y, event.pointerId)) {
+        if (
+          this.shadowPuzzle.target.mechanics.rotation &&
+          this.irisShutter.beginPointer(point.x, point.y, event.pointerId)
+        ) {
           this.puzzleInteraction.select(-1);
           this.irisShutter.isSelected = true;
           event.preventDefault();
@@ -4740,6 +4918,7 @@
         unlockedLevel: 1,
         highestCompletedLevel: 0,
         bestScore: 0,
+        difficulty: 'normal',
       };
 
       try {
@@ -4771,6 +4950,12 @@
             Number.isSafeInteger(parsedProgress.bestScore) && parsedProgress.bestScore >= 0
               ? parsedProgress.bestScore
               : defaultProgress.bestScore;
+          const difficulty = Object.prototype.hasOwnProperty.call(
+            DIFFICULTY_PROFILES,
+            parsedProgress.difficulty
+          )
+            ? parsedProgress.difficulty
+            : defaultProgress.difficulty;
           const savedHighest =
             Number.isSafeInteger(parsedProgress.highestCompletedLevel) &&
             parsedProgress.highestCompletedLevel >= 0 &&
@@ -4799,6 +4984,7 @@
             highestCompletedLevel,
             unlockedLevel: highestCompletedLevel + 1,
             bestScore,
+            difficulty,
           };
         }
 
@@ -4830,6 +5016,7 @@
             unlockedLevel: this.unlockedLevel,
             highestCompletedLevel: this.highestCompletedLevel,
             bestScore: this.bestScore,
+            difficulty: this.difficulty,
           })
         );
         window.localStorage.removeItem(LEGACY_UNLOCKED_LEVEL_STORAGE_KEY);
@@ -4846,6 +5033,53 @@
         this.completedLevelsValue.textContent =
           String(this.highestCompletedLevel);
       }
+    }
+
+    updateDifficultyControls() {
+      const profile = DIFFICULTY_PROFILES[this.difficulty];
+      if (this.difficultySelect) {
+        this.difficultySelect.value = this.difficulty;
+      }
+      if (this.difficultyDescription && profile) {
+        this.difficultyDescription.textContent = profile.description;
+      }
+      if (this.hudDifficultyValue && profile) {
+        this.hudDifficultyValue.textContent = profile.label;
+      }
+    }
+
+    setDifficulty(difficulty) {
+      if (!DIFFICULTY_PROFILES[difficulty]) {
+        this.updateDifficultyControls();
+        return false;
+      }
+      if (difficulty === this.difficulty) {
+        return true;
+      }
+
+      const isActiveLevel =
+        this.state === GameState.PLAYING || this.state === GameState.PAUSED;
+      const levelIndex = isActiveLevel
+        ? this.shadowPuzzle.levelIndex
+        : this.startLevelIndex;
+      this.difficulty = difficulty;
+      this.clearHint();
+      this.timerDeadline = null;
+      this.puzzleInteraction.reset();
+      this.shutterGearTrain.reset();
+      this.shadowPuzzle.reset(levelIndex, difficulty);
+      this.configureCurrentLevel();
+      this.timerRemainingSeconds = this.shadowPuzzle.target.timeLimitSeconds;
+      this.renderCountdown();
+      this.updateHUD();
+      this.updateDifficultyControls();
+      this.saveProgress();
+
+      if (this.state === GameState.PLAYING) {
+        this.timerDeadline = Date.now() + this.timerRemainingSeconds * 1000;
+        this.renderCountdown();
+      }
+      return true;
     }
 
     resetProgress() {
@@ -5031,6 +5265,10 @@
         this.hudLevelValue.textContent =
           `Level ${this.shadowPuzzle.levelIndex + 1}`;
       }
+      if (this.shapeControlGroup) {
+        this.shapeControlGroup.hidden = !target.mechanics.shape;
+      }
+      this.updateDifficultyControls();
       if (this.hudObjectiveValue) {
         let objective;
         if (
@@ -5041,9 +5279,32 @@
         } else if (this.shadowPuzzle.status === 'complete') {
           objective = 'Puzzle solved! Forging the next level...';
         } else {
-          objective = `Match the ${target.targetSilhouette} silhouette and align rings`;
+          objective = `Match the ${target.targetSilhouette} aperture`;
         }
         this.hudObjectiveValue.textContent = objective;
+      }
+      if (this.hudInstructions) {
+        const instructions = [];
+        if (target.mechanicIntroduction) {
+          instructions.push(`${target.mechanicIntroduction}.`);
+        }
+        instructions.push('Use the Aperture buttons to match the opening.');
+        if (target.mechanics.rotation) {
+          instructions.push('Click or drag the shutter to rotate it.');
+        }
+        if (target.mechanics.shape) {
+          instructions.push('Use the Shape buttons to match the contour.');
+        }
+        if (target.mechanics.rings) {
+          instructions.push(
+            `Drag the ${target.ringCount === 1 ? 'ring' : 'rings'} to align their gold markers.`
+          );
+        }
+        if (target.mechanics.gears) {
+          instructions.push('Connected gears move neighboring rings together.');
+        }
+        instructions.push('Press Hint if you need help.');
+        this.hudInstructions.textContent = instructions.join(' ');
       }
       if (this.hudScoreValue) {
         this.hudScoreValue.textContent = this.score.toLocaleString('en-US');
@@ -5067,6 +5328,9 @@
 
     adjustPuzzleControl(control, amount) {
       if (this.state !== GameState.PLAYING || this.shadowPuzzle.status === 'success') {
+        return false;
+      }
+      if (control === 'shape' && !this.shadowPuzzle.target.mechanics.shape) {
         return false;
       }
 

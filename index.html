@@ -16,14 +16,14 @@
 
     <div id="game-hud" class="game-hud" role="region" aria-label="Game status" hidden>
       <div class="hud-cell hud-level">
-        <span class="hud-label">Level</span>
+        <span class="hud-label">Level · <span id="hud-difficulty-value">Normal</span></span>
         <strong id="hud-level-value">Level 1</strong>
       </div>
 
       <div class="hud-cell hud-objective">
         <span class="hud-label">Current objective</span>
         <strong id="hud-objective-value">Match the Cinder Bloom shadow</strong>
-        <small class="hud-instructions">Click or drag the shutter to turn it. Click or drag the rings to match the gold markers; use the buttons below to adjust it.</small>
+        <small id="hud-instructions" class="hud-instructions">Use the Aperture buttons to match the opening. Press Hint if you need help.</small>
       </div>
 
       <div class="hud-cell hud-score">
@@ -78,7 +78,7 @@
         <button id="aperture-decrease-button" class="puzzle-adjust-button" type="button" aria-label="Make aperture smaller">-</button>
         <button id="aperture-increase-button" class="puzzle-adjust-button" type="button" aria-label="Make aperture larger">+</button>
       </div>
-      <div class="puzzle-control-group" role="group" aria-label="Shutter shape">
+      <div id="shape-control-group" class="puzzle-control-group" role="group" aria-label="Shutter shape">
         <span class="puzzle-control-label">Shape</span>
         <button id="shape-decrease-button" class="puzzle-adjust-button" type="button" aria-label="Make shutter shape smoother">-</button>
         <button id="shape-increase-button" class="puzzle-adjust-button" type="button" aria-label="Make shutter shape sharper">+</button>
@@ -137,8 +137,8 @@
         <p class="menu-eyebrow">Optional mouse tutorial</p>
         <h2 id="how-title">Quick Tutorial</h2>
         <div class="how-steps">
-          <p><span>1</span> Click the shutter to turn it a little, or drag it for a precise rotation.</p>
-          <p><span>2</span> Use the large Aperture and Shape buttons. Click a ring to nudge it or drag it to the gold marker.</p>
+          <p><span>1</span> Start by matching the aperture with the large on-screen buttons. New controls are introduced gradually.</p>
+          <p><span>2</span> When rotation, shape, or rings unlock, click or drag them to line up with the target markers.</p>
           <p><span>3</span> Match the shadow, then choose Check Shadow. Press Hint any time you want help.</p>
         </div>
         <button class="menu-button panel-close" type="button" data-close-panel>
@@ -151,6 +151,18 @@
       <div class="info-card">
         <p class="menu-eyebrow">Forge Controls</p>
         <h2 id="settings-title">Settings</h2>
+
+        <label class="setting-row setting-difficulty">
+          <span>
+            <strong>Difficulty</strong>
+            <small id="difficulty-description">A steady introduction to each puzzle mechanic.</small>
+          </span>
+          <select id="difficulty-select" aria-label="Puzzle difficulty">
+            <option value="easy">Easy</option>
+            <option value="normal">Normal</option>
+            <option value="challenging">Challenging</option>
+          </select>
+        </label>
 
         <label class="setting-row" for="particles-toggle">
           <span>

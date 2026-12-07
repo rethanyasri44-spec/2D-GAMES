@@ -760,6 +760,28 @@ body {
   cursor: pointer;
 }
 
+.setting-difficulty > span {
+  min-width: 0;
+}
+
+.setting-difficulty select {
+  width: min(10rem, 42%);
+  min-height: 44px;
+  flex: 0 0 auto;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid rgba(223, 139, 83, 0.35);
+  border-radius: 6px;
+  background: #211c1e;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+
+.setting-difficulty select:focus-visible {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: 2px;
+}
+
 .setting-volume {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(5rem, 10rem) 3rem;
@@ -1040,6 +1062,10 @@ body {
   display: flex;
   align-items: center;
   gap: 0.3rem;
+}
+
+.puzzle-control-group[hidden] {
+  display: none;
 }
 
 .puzzle-control-label {
