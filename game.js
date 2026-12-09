@@ -324,6 +324,7 @@
       this.volume = 1;
       this.workshopActive = false;
       this.reportedUnavailable = new Set();
+      this.expectedAbortPlayers = new WeakSet();
       this.players = new Map();
 
       if (typeof window.Audio !== 'function') {
@@ -342,8 +343,13 @@
             player.loop = asset.loop === true;
             player.addEventListener(
               'error',
-              () => this.reportUnavailable(name),
-              { once: true }
+              () => {
+                if (this.expectedAbortPlayers.has(player)) {
+                  this.expectedAbortPlayers.delete(player);
+                  return;
+                }
+                this.reportUnavailable(name);
+              }
             );
             voices.push(player);
           } catch (error) {
@@ -370,13 +376,27 @@
     }
 
     playAudio(name, player) {
+      this.expectedAbortPlayers.delete(player);
       try {
         const playback = player.play();
         if (playback && typeof playback.catch === 'function') {
-          playback.catch(() => this.reportUnavailable(name));
+          playback.catch((error) => {
+            if (
+              error &&
+              (error.name === 'AbortError' || error.name === 'NotAllowedError')
+            ) {
+              return;
+            }
+            this.reportUnavailable(name);
+          });
         }
       } catch (error) {
-        this.reportUnavailable(name);
+        if (
+          !error ||
+          (error.name !== 'AbortError' && error.name !== 'NotAllowedError')
+        ) {
+          this.reportUnavailable(name);
+        }
       }
     }
 
@@ -390,14 +410,22 @@
       }
     }
 
+    pausePlayer(player) {
+      if (player.paused) {
+        return;
+      }
+      if (player.readyState === 0 && player.networkState === 2) {
+        this.expectedAbortPlayers.add(player);
+      }
+      player.pause();
+    }
+
     pauseWorkshopLoops() {
       for (const name of ['ambience', 'fire']) {
         const entry = this.players.get(name);
         if (entry) {
           entry.voices.forEach((player) => {
-            if (!player.paused) {
-              player.pause();
-            }
+            this.pausePlayer(player);
           });
         }
       }
@@ -427,9 +455,7 @@
         this.players.forEach((entry) => {
           if (!entry.loop) {
             entry.voices.forEach((player) => {
-              if (!player.paused) {
-                player.pause();
-              }
+              this.pausePlayer(player);
             });
           }
         });
@@ -446,9 +472,7 @@
       }
       if (!this.musicEnabled || !this.enabled || !this.workshopActive) {
         entry.voices.forEach((player) => {
-          if (!player.paused) {
-            player.pause();
-          }
+          this.pausePlayer(player);
         });
       } else {
         const player = entry.voices[0];
